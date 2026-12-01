@@ -81,6 +81,22 @@ Antippen holt die Blase zurück, ein zweiter Tipp öffnet Claude.
 
 Rot ist also immer eine Freigabe und blau eine Frage. Das erkennst du, ohne zu lesen.
 
+**Schnell antworten:** Ein Tipp auf die blaue Blase zeigt **Ja, weiter**, **Nein** und **In App**. „Ja, weiter“ und „Nein“ öffnen genau diesen Chat
+und tippen die Antwort hinein. Sessions vom zweiten Mac lassen sich nicht direkt öffnen, dort gibt es nur „In App“.
+
+### Benachrichtigung aufs Handy (n8n → Telegram)
+
+Trägst du in `~/.claude/tbc/config` einen Webhook ein, meldet die App dorthin, wenn eine Session eine **Freigabe** braucht, eine **Rückfrage** hat oder nach
+mindestens 2 Minuten Arbeit **fertig** ist:
+
+```
+TBC_WEBHOOK=https://n8n.example.org/webhook/claude-buddy
+TBC_WEBHOOK_SECRET=<zufälliger Wert, n8n prüft ihn im Header X-TBC-Secret>
+```
+
+Gesendet wird nur `{"kind": "permission|question|done", "project": "<Chat-Titel>", "host": "<Mac>", "minutes": 5}`, nie der Befehlstext.
+Nur `https://`-Adressen werden angenommen. In n8n reicht ein Workflow aus Webhook-Knoten (Header-Prüfung) und Telegram-Knoten.
+
 ### Subagenten und Sub-Chats
 
 - **Subagenten:** Startet eine Session Subagenten, laufen kleine hämmernde Claudes zu ihren Füßen mit.

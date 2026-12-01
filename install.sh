@@ -55,7 +55,8 @@ if [ ! -f "$TBC/header" ]; then
   ( umask 077; printf 'Authorization: Bearer %s\n' "$(openssl rand -hex 24)" > "$TBC/header" )
 fi
 OLD_PEERS=$(sed -n 's/^TBC_PEERS=//p' "$TBC/config" 2>/dev/null)  || true
-( umask 077; printf 'TBC_URL=http://127.0.0.1:47820\nTBC_PEERS=%s\n' "${PEERS:-$OLD_PEERS}" > "$TBC/config" )
+OTHER=$(grep -v -E '^TBC_(URL|PEERS)=' "$TBC/config" 2>/dev/null || true)   # keep e.g. TBC_WEBHOOK lines
+( umask 077; printf 'TBC_URL=http://127.0.0.1:47820\nTBC_PEERS=%s\n%s\n' "${PEERS:-$OLD_PEERS}" "$OTHER" | grep -v '^$' > "$TBC/config" )
 cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"
 chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"

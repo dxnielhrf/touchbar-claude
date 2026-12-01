@@ -111,8 +111,32 @@ final class Bridge {
         token = header.components(separatedBy: "Bearer ").dropFirst().first?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cfg = (try? String(contentsOf: Self.dir.appendingPathComponent("config"), encoding: .utf8)) ?? ""
-        let line = cfg.split(separator: "\n").first { $0.hasPrefix("TBC_PEERS=") } ?? ""
-        peers = Set(line.dropFirst("TBC_PEERS=".count).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        func value(_ key: String) -> String {
+            String(cfg.split(separator: "\n").first { $0.hasPrefix(key + "=") }?.dropFirst(key.count + 1) ?? "")
+                .trimmingCharacters(in: .whitespaces)
+        }
+        peers = Set(value("TBC_PEERS").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        webhook = URL(string: value("TBC_WEBHOOK")).flatMap { $0.scheme == "https" ? $0 : nil }   // never in clear text
+        webhookSecret = value("TBC_WEBHOOK_SECRET")
+    }
+
+    // MARK: Notifications (e.g. n8n -> Telegram)
+
+    private var webhook: URL?
+    private var webhookSecret = ""
+
+    /// Tells a webhook (TBC_WEBHOOK in ~/.claude/tbc/config, https only) that a session needs you, has a question
+    /// or is done. Only the kind, the chat title and the Mac go out, never command text (it could hold secrets).
+    func notify(kind: String, project: String, host: String, minutes: Int? = nil) {
+        guard let url = webhook else { return }
+        var body: [String: Any] = ["kind": kind, "project": project, "host": host]
+        if let minutes { body["minutes"] = minutes }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !webhookSecret.isEmpty { req.setValue(webhookSecret, forHTTPHeaderField: "X-TBC-Secret") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession.shared.dataTask(with: req).resume()
     }
 
     // MARK: Listening

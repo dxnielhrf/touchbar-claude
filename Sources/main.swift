@@ -624,6 +624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     let pageHost = NSView()
     let commandsPage = CommandsPage(frame: .zero)
     let approvalView = ApprovalView(frame: .zero)
+    let replyView = QuickReplyView(frame: .zero)
     let today = TodayStats()
     var statsView: StatsView!
     var nav: NSSegmentedControl!
@@ -896,6 +897,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if now - lastSoundCheck > 0.5 { lastSoundCheck = now; checkSounds(); if StatusModel.demo { demoControls() } }
         if now - ringUpdated > 20 { ringUpdated = now; updateUsageRing() }
         if let island { island.tick() } else { checkScreenshot() }
+        if !replyView.isHidden {
+            if replyView.expired || !(model.actors.contains { $0.key == replyView.actor?.key && $0.asking }) { closeReply() }
+            else { replyView.needsDisplay = true }
+        }
         if !approvalView.isHidden {
             if let q = approvalView.request, !model.bridge.requests.contains(where: { $0 === q }) || approvalView.expired {
                 closeApproval()
@@ -944,7 +949,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
         approvalView.onInApp = { [weak self] in self?.closeApproval(); self?.openClaude() }
         approvalView.onClose = { [weak self] in self?.closeApproval() }
-        for v in [fullView!, sessionsPage, commandsPage, statsView!, approvalView] as [NSView] {
+        replyView.isHidden = true
+        replyView.onClose = { [weak self] in self?.closeReply() }
+        replyView.onReply = { [weak self] a, text in self?.closeReply(); self?.reply(a, text) }
+        for v in [fullView!, sessionsPage, commandsPage, statsView!, approvalView, replyView] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             pageHost.addSubview(v)
             NSLayoutConstraint.activate([
@@ -995,6 +1003,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             approvalView.request = a.pending.first
             approvalView.isHidden = false
             fullView.isHidden = true
+        } else if a.asking {
+            replyView.actor = a            // answer the question right here (or open it)
+            replyView.isHidden = false
+            fullView.isHidden = true
         } else if let chat = DesktopApp.chat(forCli: a.key) {
             DesktopApp.open(chat)          // straight into that very chat (claude://code/continue)
         } else if a.remote || !model.activate(session: a.key) {
@@ -1014,7 +1026,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             approvalView.isHidden = false
             fullView.isHidden = true
         } else if !d.bool(forKey: "demoOpen"), !approvalView.isHidden { closeApproval() }
+        if d.bool(forKey: "demoReply"), replyView.isHidden, let a = model.actors.first(where: { $0.asking }) {
+            replyView.actor = a; replyView.isHidden = false; fullView.isHidden = true
+        }
         if d.bool(forKey: "demoMic") != dictating { setDictating(d.bool(forKey: "demoMic")) }
+    }
+
+    private func closeReply() {
+        replyView.isHidden = true
+        fullView.isHidden = page != .status || !approvalView.isHidden
+    }
+
+    /// Opens the session's chat and, with `text`, types it as your answer (Return included).
+    private func reply(_ a: Actor, _ text: String?) {
+        guard let chat = DesktopApp.chat(forCli: a.key), !a.remote else { openClaude(); return }
+        DesktopApp.open(chat)
+        guard let text else { return }
+        guard KeyTyper.allowed else { KeyTyper.requestAccess(); return }
+        // Wait until the Claude app is in front and has switched to that chat, then type into its input.
+        func attempt(_ n: Int) {
+            if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == CommandCatalog.desktopBundleId {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    ComposerFocus.focus(pid: front.processIdentifier)
+                    KeyTyper.type(text, pressReturn: true) {}
+                }
+            } else if n < 60 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { attempt(n + 1) }
+            }
+        }
+        attempt(0)
     }
 
     private func closeApproval() {
@@ -1105,17 +1145,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         get { UserDefaults.standard.object(forKey: "sounds") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "sounds") }
     }
-    private var lastStates: [String: (needs: Bool, state: String)] = [:]
+    private var lastStates: [String: (needs: Bool, state: String, workStart: Double)] = [:]
     private var lastSound = 0.0
 
     private func checkSounds() {
-        var now: [String: (needs: Bool, state: String)] = [:]
+        var now: [String: (needs: Bool, state: String, workStart: Double)] = [:]
         var finished = false, needs = false
         for a in model.actors {
-            now[a.key] = (a.needsYou || a.asking, a.state)
+            now[a.key] = (a.needsYou || a.asking, a.state, a.workStart)
             guard let before = lastStates[a.key] else { continue }   // new on the bar: no sound
-            if (a.needsYou || a.asking) && !before.needs { needs = true }
-            if a.state == "done" && before.state != "done" { finished = true }
+            if (a.needsYou || a.asking) && !before.needs {
+                needs = true
+                model.bridge.notify(kind: a.asking ? "question" : "permission", project: a.project, host: a.host)
+            }
+            if a.state == "done" && before.state != "done" {
+                finished = true
+                // Only turns that ran a while: a quick answer isn't worth a message on your phone.
+                let mins = before.workStart > 0 ? Int((Date().timeIntervalSince1970 - before.workStart) / 60) : 0
+                if mins >= 2 { model.bridge.notify(kind: "done", project: a.project, host: a.host, minutes: mins) }
+            }
         }
         lastStates = now
         let t = CACurrentMediaTime()
@@ -1139,6 +1187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     func setPage(_ p: Page) {
         if p != .status, !approvalView.isHidden { closeApproval() }
+        if p != .status, !replyView.isHidden { closeReply() }
         page = p
         fullView.isHidden = p != .status
         commandsPage.isHidden = p != .commands

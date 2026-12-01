@@ -521,3 +521,70 @@ final class ApprovalView: NSView {
     }
     @objc private func tapText() { onClose?() }
 }
+
+// MARK: - Quick replies to a question
+
+/// Tapping a question's bubble: answer it right from the bar. "Ja, weiter" / "Nein" open that very chat and
+/// type the answer; "In App" only opens it. Sessions on another Mac can't be opened by id, so they only get "In App".
+final class QuickReplyView: NSView {
+    var actor: Actor? { didSet { refresh() } }
+    var onReply: ((Actor, String?) -> Void)?   // nil = only open the chat
+    var onClose: (() -> Void)?
+    private let yes = NSButton(title: "Ja, weiter", target: nil, action: nil)
+    private let no = NSButton(title: "Nein", target: nil, action: nil)
+    private let app = NSButton(title: "In App", target: nil, action: nil)
+    private var shownAt = 0.0
+    var expired: Bool { CACurrentMediaTime() - shownAt > 30 }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for (b, sel) in [(yes, #selector(tapYes)), (no, #selector(tapNo)), (app, #selector(tapApp))] {
+            b.target = self; b.action = sel
+            b.font = .systemFont(ofSize: 13, weight: .medium)
+            addSubview(b)
+        }
+        yes.bezelColor = StageRenderer.askColor
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapText))
+        tap.allowedTouchTypes = .direct
+        textArea.addGestureRecognizer(tap)
+        addSubview(textArea, positioned: .below, relativeTo: yes)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    private let textArea = NSView()
+    private var canType: Bool { actor.map { !$0.remote && DesktopApp.chat(forCli: $0.key) != nil } ?? false }
+
+    private func refresh() {
+        shownAt = CACurrentMediaTime()
+        yes.isHidden = !canType; no.isHidden = !canType
+        needsLayout = true; needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        var x = bounds.maxX
+        for b in [app, no, yes] where !b.isHidden {
+            let w: CGFloat = b === yes ? 86 : 64
+            x -= w + 4
+            b.frame = NSRect(x: x, y: 0, width: w, height: 30)
+        }
+        textArea.frame = NSRect(x: 0, y: 0, width: x, height: bounds.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext, let a = actor else { return }
+        StageRenderer.style(a)
+        Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height),
+                      scene: Scene(mood: .waiting, t: CACurrentMediaTime() - shownAt, title: "", subtitle: ""), compact: true)
+        StageRenderer.unstyle()
+        let head = a.remote ? "\(a.project) · \(a.host) · Rückfrage, antworten in der App" : "\(a.project) · Rückfrage"
+        NSAttributedString(string: head, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                                                      .foregroundColor: NSColor.white])
+            .draw(with: NSRect(x: 52, y: 7, width: max(0, textArea.frame.width - 56), height: 17), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    @objc private func tapYes() { if let a = actor { onReply?(a, "Ja, weiter.") } }
+    @objc private func tapNo() { if let a = actor { onReply?(a, "Nein.") } }
+    @objc private func tapApp() { if let a = actor { onReply?(a, nil) } }
+    @objc private func tapText() { onClose?() }
+}
