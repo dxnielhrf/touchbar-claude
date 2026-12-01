@@ -1,5 +1,5 @@
 #!/bin/sh
-# Touchbar Claude hook: records what each Claude Code session is doing.
+# Claude Buddy hook: records what each Claude Code session is doing.
 # Usage (from Claude Code hooks): claudebar-hook.sh idle|working|waiting|done|end
 # Writes ~/.claude/claudebar/sessions/<session_id> as: state since workStart updated tool
 # Must stay silent on stdout (UserPromptSubmit output would be added to the prompt).
@@ -18,6 +18,22 @@ tool=$(printf '%s' "$tool" | tr -cd 'A-Za-z0-9_.-')
 [ -z "$sid" ] && sid=default
 sid=$(printf '%s' "$sid" | tr -cd 'A-Za-z0-9_-')
 f="$dir/$sid"
+
+# Milestones for the "done" celebration: a successful git push / git commit / test run.
+# PostToolUse only fires when the tool succeeded (failures go to PostToolUseFailure).
+if [ "$tool" = "Bash" ] && [ "$(field hook_event_name)" = "PostToolUse" ]; then
+  cmd=$(field tool_input.command)
+  kind=""
+  case "$cmd" in
+    *"git push"*) kind=push ;;
+    *"git commit"*) kind=commit ;;
+    *"npm test"*|*"npm run test"*|*"pnpm test"*|*"pnpm run test"*|*"yarn test"*|*"bun test"*|*pytest*|*"go test"*|*"cargo test"*|*"swift test"*|*vitest*|*jest*|*"xcodebuild test"*|*rspec*|*phpunit*|*"mix test"*|*"dotnet test"*) kind=tests ;;
+  esac
+  if [ -n "$kind" ]; then
+    mkdir -p "$HOME/.claude/claudebar/events" 2>/dev/null
+    printf '%s %s\n' "$kind" "$(date +%s)" >> "$HOME/.claude/claudebar/events/$sid"
+  fi
+fi
 
 # Remember where this session's transcript lives (the app reads model + token usage from it).
 meta="$HOME/.claude/claudebar/meta"
@@ -74,7 +90,7 @@ if [ "$state" = done ] || { [ "$state" = working ] && [ "$tool" = AskUserQuestio
 fi
 
 if [ "$state" = "end" ]; then
-  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid"
+  rm -f "$f" "$HOME/.claude/claudebar/meta/$sid" "$HOME/.claude/claudebar/events/$sid"
   exit 0
 fi
 

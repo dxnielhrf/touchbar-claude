@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds Touchbar Claude, installs the Claude Code hooks, and (optionally) starts it at login.
+# Builds Claude Buddy, installs the Claude Code hooks, and (optionally) starts it at login.
 #   ./install.sh            build + hooks + launch
-#   ./install.sh --login    also start Touchbar Claude automatically when you log in
+#   ./install.sh --login    also start Claude Buddy automatically when you log in
 #   ./install.sh --peer 100.x.y.z   also accept events and permission requests from that Mac (its Tailscale IP)
 #   ./install.sh --uninstall
 # Other Macs whose sessions should show up on this Touch Bar: see install-remote.sh.
@@ -25,9 +25,11 @@ if "claudebar" in s.get("statusLine", {}).get("command", ""): s.pop("statusLine"
 json.dump(s, open(p, "w"), indent=2)
 PY
   launchctl unload "$AGENT" 2>/dev/null || true
-  rm -f "$AGENT"; pkill -x TouchbarClaude || true
+  rm -f "$AGENT"; pkill -x ClaudeBuddy || true; pkill -x TouchbarClaude || true
   rm -rf "$HOOK_DIR" "$HOME/.claude/tbc"
-  echo "Touchbar Claude removed."
+  [ -f build/installed-path ] && rm -rf "$(cat build/installed-path)"
+  rm -rf "/Applications/Touchbar Claude.app" "$HOME/Applications/Touchbar Claude.app"
+  echo "Claude Buddy removed."
   exit 0
 fi
 
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
 done
 
 ./build.sh
+APP_PATH="$(cat build/installed-path)"
 mkdir -p "$HOOK_DIR"
 cp hooks/tbc-bridge.sh "$HOOK_DIR/tbc-bridge.sh"
 chmod +x "$HOOK_DIR/tbc-bridge.sh"
@@ -70,6 +73,8 @@ wanted = [
     ("PreToolUse", "*", "working"),
     ("PostToolUse", "*", "working"),
     ("Notification", "permission_prompt", "waiting"),
+    ("PermissionRequest", "*", "waiting"),
+    ("PostToolUseFailure", "*", "working"),
     ("Stop", None, "done"),
     ("SessionEnd", None, "end"),
 ]
@@ -106,17 +111,18 @@ if [ "$LOGIN" = 1 ]; then
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.touchbarclaude.app</string>
-  <key>ProgramArguments</key><array><string>$(pwd)/build/Touchbar Claude.app/Contents/MacOS/TouchbarClaude</string></array>
+  <key>ProgramArguments</key><array><string>$APP_PATH/Contents/MacOS/ClaudeBuddy</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 </dict></plist>
 PLIST
   launchctl unload "$AGENT" 2>/dev/null || true
   launchctl load "$AGENT"
-  echo "Touchbar Claude will start at login."
+  echo "Claude Buddy will start at login."
 fi
 
-pkill -x TouchbarClaude 2>/dev/null || true
+pkill -x ClaudeBuddy 2>/dev/null || true
+pkill -x TouchbarClaude 2>/dev/null || true   # the old name
 sleep 0.5
-open "build/Touchbar Claude.app"
-echo "Touchbar Claude is running. Look at your Touch Bar."
+open "$APP_PATH"
+echo "Claude Buddy is running. Look at your Touch Bar, or the top of your screen."

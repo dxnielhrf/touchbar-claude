@@ -59,7 +59,8 @@ struct AccountUsage {
     var fiveHour: Double?, fiveReset: Double?
     var week: Double?, weekReset: Double?
     var others: [(name: String, used: Double, reset: Double?)] = []   // e.g. a model's own weekly limit
-    var at: Date   // when a status line last saved it
+    var at: Date   // when a status line (or the Claude app) last saved it
+    var fromDesktop = false
 
     /// From the "Claude Usage" menu bar app (github.com/hamed-elfayome/Claude-Usage-Tracker), if installed:
     /// it writes the session and weekly limits of the active profile to a small JSON file for its widget.
@@ -119,7 +120,15 @@ struct AccountUsage {
 
     static let statusDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/status")
 
+    /// The newest of: a Terminal status line snapshot, or the Claude app's own usage sample.
     static func latest(now: Date = Date(), dir: URL = statusDir) -> AccountUsage? {
+        let line = fromStatusLines(now: now, dir: dir)
+        guard let app = DesktopApp.planUsage() else { return line }
+        guard let line else { return app }
+        return app.at > line.at.addingTimeInterval(60) ? app : line
+    }
+
+    static func fromStatusLines(now: Date = Date(), dir: URL = statusDir) -> AccountUsage? {
         let account = ClaudeAccount.current()
         for (url, saved) in statusFiles(dir) {
             guard ClaudeAccount.owns(url, current: account), let o = json(url), let rl = o["rate_limits"] as? [String: Any] else { continue }

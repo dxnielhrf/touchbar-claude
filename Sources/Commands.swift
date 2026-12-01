@@ -150,6 +150,19 @@ enum KeyTyper {
     /// Shows macOS's own "allow in System Settings" prompt (once; after that it's up to the user).
     static func requestAccess() { _ = CGRequestPostEventAccess() }
 
+    /// Presses one key (36 Return, 53 Escape) in the frontmost app.
+    static func press(_ key: CGKeyCode) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let src = CGEventSource(stateID: .hidSystemState)
+            for down in [true, false] {
+                guard let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down) else { continue }
+                e.flags = []
+                e.post(tap: .cghidEventTap)
+                usleep(20_000)
+            }
+        }
+    }
+
     /// Types `text` into the frontmost app, then presses Return if asked.
     /// `erase`: backspaces first (to replace the "/ad" you already typed).
     static func type(_ text: String, pressReturn: Bool, erase: Int = 0, done: @escaping () -> Void) {
@@ -270,6 +283,7 @@ final class CommandsPage: NSView, NSScrubberDataSource, NSScrubberFlowLayoutDele
 }
 
 final class CommandItemView: NSScrubberItemView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // clickable in the island
     var command: SlashCommand? { didSet { needsDisplay = true } }
     private static let font = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let padding: CGFloat = 12

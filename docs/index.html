@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Touchbar Claude+</title>
-<meta name="description" content="A little Claude on your MacBook Touch Bar: live Claude Code status, every slash command one tap away, and your plan usage at a glance.">
-<meta property="og:title" content="Touchbar Claude+">
-<meta property="og:description" content="Claude Code status, slash commands and plan usage on your MacBook Touch Bar.">
+<title>Claude Buddy</title>
+<meta name="description" content="A little Claude for your Mac: live Claude Code status, every slash command one tap away, and your plan usage at a glance. On the Touch Bar, or at the top of the screen on every other Mac.">
+<meta property="og:title" content="Claude Buddy">
+<meta property="og:description" content="Claude Code status, slash commands and plan usage on your Touch Bar or at the top of your screen. Every Mac.">
 <meta property="og:image" content="images/touchbar-status.png">
 <style>
   :root {
@@ -106,6 +106,12 @@
 
   footer { margin-top: 72px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
   footer p { margin: 6px 0; }
+  .island { margin: 28px auto 0; max-width: 760px; }
+  .island img { display: block; width: 100%; height: auto; border-radius: 0 0 16px 16px; }
+  .pill { display: inline-block; margin-top: 10px; }
+  .pill img { display: block; height: 25px; width: auto; border-radius: 0 0 11px 11px; }
+  .macs td:first-child { width: 42%; }
+  .macs td b { color: var(--text); }
 </style>
 </head>
 <body>
@@ -113,41 +119,69 @@
   <header class="top">
     <div class="brand">
       <svg viewBox="0 0 30 22" aria-hidden="true"><rect x="3" y="0" width="24" height="15" fill="#d97757"/><rect x="0" y="6" width="3" height="5" fill="#d97757"/><rect x="27" y="6" width="3" height="5" fill="#d97757"/><rect x="6" y="3" width="3" height="3" fill="#2a1b16"/><rect x="21" y="3" width="3" height="3" fill="#2a1b16"/><rect x="3" y="15" width="3" height="7" fill="#d97757"/><rect x="9" y="15" width="3" height="7" fill="#d97757"/><rect x="18" y="15" width="3" height="7" fill="#d97757"/><rect x="24" y="15" width="3" height="7" fill="#d97757"/></svg>
-      Touchbar Claude+
+      Claude Buddy
     </div>
-    <a class="gh" href="https://github.com/SyedAliAsghar-512/touchbar-claude">
+    <a class="gh" href="https://github.com/SyedAliAsghar-512/claude-buddy">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       GitHub
     </a>
   </header>
 
   <div class="hero">
-    <h1>Claude Code, <em>on your Touch Bar</em></h1>
-    <p class="lead">A little Claude that shows what Claude Code is doing, every slash command one tap away, and your plan usage at a glance. Works in Terminal and in the Claude desktop app.</p>
+    <h1>Your little <em>Claude buddy</em></h1>
+    <p class="lead">Shows what Claude Code is doing, puts every slash command one tap away, and keeps your plan usage in view. On the Touch Bar, or at the top of the screen on every other Mac. Works with Terminal, VS Code and the Claude desktop app.</p>
     <div class="cta">
       <a class="btn primary" href="#install">Install</a>
-      <a class="btn ghost" href="https://github.com/SyedAliAsghar-512/touchbar-claude">View on GitHub</a>
+      <a class="btn ghost" href="#macs">Which Macs?</a>
     </div>
     <div class="device">
-      <div class="touchbar"><img src="images/touchbar-status.png" alt="A real Touch Bar: the mascot hammering away while Claude runs a command, with the Status, / and Stats buttons on the right"></div>
+      <div class="touchbar"><img src="images/touchbar-status.png" alt="On a real Touch Bar: the mascot hammering away while Claude runs a command, with the page buttons on the right"></div>
     </div>
-    <p class="caption">A real Touch Bar, while Claude Code runs a command</p>
+    <p class="caption">On the Touch Bar</p>
+    <div class="island"><img src="images/island-open.png" alt="At the top of the screen, opened: the mascot, what Claude is doing, and the Status, Sessions, / and Stats buttons"></div>
+    <p class="caption">At the top of the screen, on Macs without a Touch Bar</p>
   </div>
 
+  <section id="macs">
+    <h2>Every Mac</h2>
+    <p class="sub">Any Mac with macOS 12 Monterey or later, Intel or Apple silicon. Where Claude Buddy lives depends on your Mac:</p>
+    <div class="table-scroll">
+      <table class="macs">
+        <thead><tr><th>Your Mac</th><th>Where it lives</th></tr></thead>
+        <tbody>
+          <tr><td><b>MacBook Pro with a Touch Bar</b><br>13", 15" and 16", 2016–2022</td><td>On the <b>Touch Bar</b>, with a mascot in the Control Strip. Prefer the screen? Menu bar icon → <i>Show at top of screen instead</i></td></tr>
+          <tr><td><b>MacBook with a notch</b><br>MacBook Pro 14" and 16" from 2021, MacBook Air from 2022</td><td><b>Around the notch</b>: the mascot on its left, the status on its right</td></tr>
+          <tr><td><b>Any other Mac</b><br>MacBook Air up to 2020, MacBook, iMac, Mac mini, Mac Studio, Mac Pro</td><td>A <b>black pill at the top centre</b> of the screen</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pill"><img src="images/island-closed.png" alt="Closed: the mascot, Stewing, 10m"></div>
+    <p class="note">Closed, it's a small pill: the mascot, what Claude is doing and for how long (<b>!</b> when Claude needs you, <b>✓</b> when it's done). Hover or click to open it. It opens by itself while Claude asks for permission, and never takes your keyboard, so commands still go to Claude.</p>
+  </section>
+
   <section id="pages">
-    <h2>Three pages, one tap apart</h2>
-    <p class="sub">Switch with the three buttons on the right of the bar. When Claude needs you, it jumps back to Status on its own.</p>
+    <h2>Four pages, one tap apart</h2>
+    <p class="sub">The same pages on the Touch Bar and at the top of the screen. When Claude needs you, it jumps back to Status on its own.</p>
     <div class="pages">
       <div class="page">
         <div>
           <h3><span class="key" aria-hidden="true">◼︎</span> Status</h3>
           <ul>
-            <li><b>Ready, Building, Needs you, Done</b>, each with its own animation</li>
-            <li><b>Tap</b> to jump back to the app running Claude</li>
-            <li><b>Hold</b> for model, effort, context, usage, project and branch</li>
+            <li><b>Ready, Building, Needs you, Done</b>, plus animations for reading, writing, commands, searching and more</li>
+            <li><b>✓ Yes / ✕ No</b> right there when Claude asks for permission</li>
+            <li><b>Tap</b> to jump to Claude, <b>hold</b> for model, context, usage, project and branch</li>
           </ul>
         </div>
         <div class="shot"><img src="images/page-status.png" alt="Status page: the mascot and what Claude is doing right now"></div>
+      </div>
+      <div class="page">
+        <div>
+          <h3><span class="key" aria-hidden="true">≡</span> Sessions</h3>
+          <ul>
+            <li><b>One button per running session</b>, in Terminal or the Claude app</li>
+            <li><b>Tap one</b> to jump straight to it</li>
+          </ul>
+        </div>
       </div>
       <div class="page">
         <div>
@@ -155,7 +189,6 @@
           <ul>
             <li><b>Every slash command</b>: built-ins, yours, the project's, plugins'</li>
             <li><b>Tap one</b> and it's typed into Claude. You press Return, or turn on <i>Run slash commands right away</i></li>
-            <li>Swipe to scroll. Only a tap ever types anything</li>
           </ul>
         </div>
         <div>
@@ -174,7 +207,7 @@
           <ul>
             <li><b>5-hour and weekly usage</b> with time to reset</li>
             <li><b>Context</b> used in the current session</li>
-            <li><b>Today:</b> tokens, prompts and sessions, from Terminal and the Claude app</li>
+            <li><b>Today:</b> tokens, prompts and sessions</li>
           </ul>
         </div>
         <div class="shot"><img src="images/page-stats.png" alt="Stats page: 5 hours 3 percent, week 23 percent, context 234k of 1M, 11.6M tokens today, 4 prompts"></div>
@@ -184,7 +217,7 @@
 
   <section id="presence">
     <h2>Comes and goes with Claude</h2>
-    <p class="sub">Open the Claude app or run <code>claude</code> in a terminal and it's there. Close them and it's gone a few seconds later, Control Strip mascot and menu bar icon included, so your Touch Bar is back to normal. In between it sleeps at about 0.1% CPU, just waiting for Claude.</p>
+    <p class="sub">Open the Claude app or run <code>claude</code> in a terminal and it's there. Close them and it's gone a few seconds later, menu bar icon included. In between it sleeps at about 0.1% CPU, just waiting for Claude.</p>
   </section>
 
   <section id="states">
@@ -198,54 +231,35 @@
     </div>
   </section>
 
-  <section id="where">
-    <h2>Terminal and the Claude app</h2>
-    <p class="sub">Both drive the Touch Bar through the same Claude Code hooks.</p>
-    <div class="table-scroll">
-      <table>
-        <thead><tr><th>Detail</th><th class="c">Claude app</th><th class="c">Terminal</th></tr></thead>
-        <tbody>
-          <tr><td>Status and animations</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
-          <tr><td>Slash commands</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
-          <tr><td>Model, effort, context used</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
-          <tr><td>Context limit</td><td class="c yes">✓*</td><td class="c yes">✓</td></tr>
-          <tr><td>5-hour and weekly usage</td><td class="c yes">✓*</td><td class="c yes">✓</td></tr>
-          <tr><td>Today's tokens, prompts, sessions</td><td class="c yes">✓</td><td class="c yes">✓</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="note">* The Claude app doesn't run status lines, so these come from your latest Terminal session. Usage is account-wide, so it applies everywhere. Usage limits need a Claude subscription, not an API key.</p>
-  </section>
-
   <section id="install">
     <h2>Install</h2>
-    <p class="sub">You need a MacBook Pro with a Touch Bar and Xcode, or the Command Line Tools (<code>xcode-select --install</code>).</p>
+    <p class="sub">You need macOS 12 or later and the Xcode Command Line Tools (<code>xcode-select --install</code>) or Xcode.</p>
     <div class="steps">
       <div class="step">
         <h4>Get the code</h4>
-        <div class="code"><pre>git clone https://github.com/SyedAliAsghar-512/touchbar-claude.git
-cd touchbar-claude</pre><button class="copy" type="button">Copy</button></div>
+        <div class="code"><pre>git clone https://github.com/SyedAliAsghar-512/claude-buddy.git
+cd claude-buddy</pre><button class="copy" type="button">Copy</button></div>
       </div>
       <div class="step">
         <h4>Build, install and start it at login</h4>
         <div class="code"><pre>./install.sh --login</pre><button class="copy" type="button">Copy</button></div>
-        <p>Builds the app, adds the Claude Code hooks to <code>~/.claude/settings.json</code> (with a backup) and starts it. From then on it appears whenever Claude is running and leaves when Claude closes. Leave off <code>--login</code> to start it yourself.</p>
+        <p>Builds Claude Buddy, copies it to <code>/Applications</code>, adds the Claude Code hooks to <code>~/.claude/settings.json</code> (with a backup) and starts it. From then on it appears whenever Claude is running. Leave off <code>--login</code> to start it yourself.</p>
       </div>
       <div class="step">
         <h4>Allow typing commands</h4>
-        <p>The first time you tap a command, macOS asks. Turn on <b>Touchbar Claude</b> in System Settings → Privacy &amp; Security → Accessibility, then tap again. It only types the command you tapped, into the app running Claude.</p>
+        <p>The first time you tap a command or Yes / No, macOS asks. Turn on <b>Claude Buddy</b> in System Settings → Privacy &amp; Security → Accessibility, then tap again. It only types what you tapped, into the app running Claude.</p>
       </div>
       <div class="step">
         <h4>Send one prompt in Terminal</h4>
         <div class="code"><pre>claude</pre><button class="copy" type="button">Copy</button></div>
-        <p>Any message will do. That gives the Stats page your plan usage, even if you mostly use the Claude app.</p>
+        <p>Any message will do. That fills in the context limit and plan usage, even if you mostly use the Claude app.</p>
       </div>
     </div>
-    <p class="note">Update: <code>git pull &amp;&amp; ./install.sh --login</code> · Uninstall: <code>./install.sh --uninstall</code></p>
+    <p class="note">Update: <code>cd claude-buddy &amp;&amp; git pull &amp;&amp; ./install.sh --login</code> (installed as Touchbar Claude+? use your <code>touchbar-claude</code> folder; it still works) · Uninstall: <code>./install.sh --uninstall</code></p>
   </section>
 
   <footer>
-    <p>Built on <a href="https://github.com/nokzon/touchbar-claude">Touchbar Claude</a> by <a href="https://github.com/nokzon">Janelle Tan</a>. Command bar, Stats page and Claude app usage by <a href="https://github.com/SyedAliAsghar-512">@SyedAliAsghar-512</a>.</p>
+    <p>Claude Buddy, formerly Touchbar Claude+, by <a href="https://github.com/SyedAliAsghar-512">@SyedAliAsghar-512</a>, with contributions from <a href="https://github.com/ismoil3">@ismoil3</a> and <a href="https://github.com/alandany47">@alandany47</a>. Built on <a href="https://github.com/nokzon/touchbar-claude">Touchbar Claude</a> by <a href="https://github.com/nokzon">Janelle Tan</a>.</p>
     <p>MIT License. Runs entirely on your Mac and makes no network requests. Not affiliated with Anthropic.</p>
   </footer>
 </div>

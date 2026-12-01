@@ -110,6 +110,10 @@ struct Limits {
             if l == nil { l = Limits() }
             l?.contextLimit = size
         }
+        if l?.contextLimit == nil, d.contextTokens > 0 {   // Claude app sessions: no status line to ask
+            if l == nil { l = Limits() }
+            l?.contextLimit = DesktopApp.defaultContextLimit(model: d.model, tokens: d.contextTokens)
+        }
         return l
     }
 

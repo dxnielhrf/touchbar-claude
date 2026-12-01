@@ -1,4 +1,4 @@
-# Touchbar Claude – Bühne
+# Claude Buddy – Bühne
 
 Die Touchbar eines MacBook Pro als Leitstand für **alle** Claude-Code-Sessions, auch die von einem zweiten Mac.
 Jede Session ist ein kleiner Claude: Du siehst, wer arbeitet, wer eine Freigabe braucht und wer eine Frage hat.
@@ -6,10 +6,11 @@ Harmlose Freigaben erteilst du mit einem Tipp, ohne das Programm zu wechseln, in
 
 ![Mehrere Sessions auf der Touchbar](docs/images/overview.gif)
 
-> Fork von [Touchbar Claude+](https://github.com/SyedAliAsghar-512/touchbar-claude) (Befehlsleiste, Statistik), das selbst auf
-> [Touchbar Claude](https://github.com/nokzon/touchbar-claude) von Janelle Tan aufbaut (Maskottchen, Animationen, Session-Erkennung).
-> Beide MIT. Dieser Fork ergänzt die Bühne für viele Sessions, Freigaben, Rückfragen, Subagenten, Sub-Chats, einen zweiten Mac,
-> Diktat und den Usage-Ring.
+> Fork von [Claude Buddy](https://github.com/SyedAliAsghar-512/touchbar-claude) (früher Touchbar Claude+: Befehlsleiste, Statistik,
+> Animationen je Tätigkeit, Sessions-Seite, Island für Macs ohne Touchbar), das selbst auf
+> [Touchbar Claude](https://github.com/nokzon/touchbar-claude) von Janelle Tan aufbaut (Maskottchen, Session-Erkennung).
+> Alle MIT. Dieser Fork ergänzt die Bühne für viele Sessions, Freigaben per Tipp, Rückfragen, Subagenten, Sub-Chats, einen zweiten Mac
+> über Tailscale, Diktat und den Usage-Ring. Die App heißt wie im Original „Claude Buddy“.
 
 ---
 
@@ -37,7 +38,10 @@ Wer dich gerade braucht, steht groß links. Alle anderen warten klein in einer R
 - **Hut = Chat:** Jede Session trägt einen eigenen Hut (grün, gelb, pink, lila, türkis, weiß), stabil über Neustarts.
   So erkennst du Chats wieder, ohne den Namen zu lesen.
 - **Name = Chat-Titel** aus der Seitenleiste der Claude-App, nicht der Ordner (`scratch-2026-…`).
-- **Antippen:** Ein kleiner Claude kommt nach vorne und zeigt Projekt, Tätigkeit, Laufzeit und Kontext. Ein zweiter Tipp öffnet die App.
+- **Antippen:** Ein kleiner Claude kommt nach vorne und zeigt Projekt, Tätigkeit, Laufzeit und Kontext. Ein zweiter Tipp öffnet genau diesen Chat
+  in der Claude-App (`claude://code/continue`, aus dem Original).
+- **Er spielt, was Claude tut** (aus dem Original): liest bei „Read“, schreibt an einer Tafel bei „Edit“, tippt am Laptop bei Befehlen,
+  dreht einen Globus im Web, hat eine Lupe beim Suchen, macht nach 10 Minuten Kaffeepause und trägt nachts eine Schlafmütze.
 - **Unter jedem Claude** ein dünner Kontext-Balken (orange ab 80 %). Nach 20 Minuten an einer Anfrage erscheint ein Uhr-Symbol.
 - **Fertig:** Die Fahne weht 45 Sekunden, danach steht der Claude still da. Nach 20 Minuten Ruhe verschwindet er von der Leiste.
 
@@ -94,6 +98,7 @@ Rot ist also immer eine Freigabe und blau eine Frage. Das erkennst du, ohne zu l
 |---|---|
 | **+** | Öffnet eine neue Code-Session in der Claude-App (`claude://code/new`) |
 | Claude | Die Bühne |
+| Stapel | Sessions-Seite (aus dem Original): ein Knopf pro Session mit Kontext in Prozent, Tippen öffnet den Chat |
 | **>_** | Alle Slash-Befehle, siehe unten |
 | Ring | Füllt sich mit deinem 5-Stunden-Limit. Antippen zeigt die Details |
 | Mikrofon | Startet und stoppt das Diktat in der Claude-App, auch wenn ein anderes Programm vorne ist. Blau, solange es läuft |
@@ -132,7 +137,7 @@ flowchart LR
     S1["Claude-Code-Sessions"] -->|Hooks| H1["claudebar-hook.sh"]
     S1 -->|"PermissionRequest, Subagenten"| B1["tbc-bridge.sh"]
     H1 -->|"~/.claude/claudebar/sessions"| APP
-    B1 -->|"HTTP 127.0.0.1:47820"| APP["Touchbar Claude.app"]
+    B1 -->|"HTTP 127.0.0.1:47820"| APP["Claude Buddy.app"]
     T["Transkripte ~/.claude/projects"] --> APP
     CU["Claude Usage: widget/snapshot.json"] --> APP
     CA["Claude-App: Eingabefeld, Mikrofon (Bedienungshilfen)"] <--> APP
@@ -182,19 +187,19 @@ cd ~/Projekte/touchbar-claude
 ```
 
 Das Skript
-1. baut die App (Xcode oder Command Line Tools nötig),
+1. baut die App (Xcode oder Command Line Tools nötig) und legt sie nach `/Applications`,
 2. sichert `~/.claude/settings.json` einmalig als `settings.json.claudebar-backup` und trägt die Hooks ein (bestehende Hooks bleiben),
 3. legt `~/.claude/tbc/` an (Token und Konfiguration, nie im Repo),
 4. startet die App bei jeder Anmeldung und nach einem Absturz neu.
 
 Danach:
-- **Bedienungshilfen** erlauben (Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen → „Touchbar Claude“), für Diktat und Befehle.
+- **Bedienungshilfen** erlauben (Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen → „Claude Buddy“), für Diktat und Befehle.
 - Optional **[Claude Usage](https://github.com/hamed-elfayome/Claude-Usage-Tracker)** installieren, für Sitzungs- und Wochenlimit im Ring.
 - **Neue** Claude-Sessions öffnen. Laufende Sessions laden die Hooks erst beim nächsten Start.
 
 **Damit die Bedienungshilfen-Freigabe Updates überlebt:** Ohne Apple-Zertifikat signiert macOS die App bei jedem Bau neu, und die Freigabe geht verloren.
-`build.sh` nimmt deshalb ein eigenes Zertifikat „Touchbar Claude Local“ aus dem Anmelde-Schlüsselbund, wenn eines da ist. Anlegen kannst du es einmalig in der
-Schlüsselbundverwaltung (Zertifikatsassistent → Zertifikat erstellen → Typ „Codesignatur“) oder per `openssl` und `security import`.
+`build.sh` nimmt deshalb ein eigenes Zertifikat „Touchbar Claude Local“ aus dem Anmelde-Schlüsselbund, wenn eines da ist.
+Einmalig anlegen: `./make-signing-cert.sh`. `build.sh` kopiert die App außerdem nach `/Applications/Claude Buddy.app`.
 
 Kein zweiter Mac? Dann brauchst du `install-remote.sh` und `--peer` nicht. Alles läuft über `127.0.0.1`.
 
@@ -220,7 +225,7 @@ git clone https://github.com/dxnielhrf/touchbar-claude ~/Projekte/touchbar-claud
 cd ~/Projekte/touchbar-claude
 ./install-remote.sh http://<Tailscale-IP des MacBooks>:47820 ~/Downloads/header && rm ~/Downloads/header
 ```
-Erwartet ist die Zeile `MacBook reached: OK`. Fragt die macOS-Firewall auf dem MacBook nach eingehenden Verbindungen für „Touchbar Claude“, klickst du auf **Erlauben**.
+Erwartet ist die Zeile `MacBook reached: OK`. Fragt die macOS-Firewall auf dem MacBook nach eingehenden Verbindungen für „Claude Buddy“, klickst du auf **Erlauben**.
 
 ---
 
@@ -250,8 +255,10 @@ App beendet (der Dialog kommt sofort), Diktat beim App-Wechsel.
 
 ## Grenzen
 
-- **Touchbar-Hardware nötig** (MacBook Pro 2016 bis 2022). Das private API kann mit einem macOS-Update brechen.
-- **In eine bestimmte Session springen** geht nicht: Die Claude-App hat dafür keinen Link. Ein Tipp öffnet die App, nicht den einzelnen Chat.
+- **Ohne Touchbar** zeigt das Original die Seiten in einer „Island“ oben am Bildschirm (Menü: „Show at top of screen instead“). Die Bühne,
+  Freigaben per Tipp und der zweite Mac sind für die Touchbar gebaut und auf der Island nicht getestet.
+- Das private Touchbar-API kann mit einem macOS-Update brechen. Dann bleiben Menüleiste und Island.
+- **Sessions vom zweiten Mac** öffnen beim Antippen nur die Claude-App, nicht den einzelnen Chat. Den Remote-Control-Chat kennt die App auf dem MacBook nicht unter seiner ID.
 - **Fable- oder modellspezifische Wochenlimits** fehlen, weil Claude Usage sie nicht in seine Widget-Datei schreibt.
 - **Diktat** setzt die deutsche oder englische Beschriftung von Claudes Mikrofon voraus. Andere Sprachen nutzen ⌘D als Ersatz.
 - Die Erkennung von Sub-Chats und Rückfragen liest das Transkript-Format von Claude Code, das sich ändern kann.
@@ -271,6 +278,6 @@ Danach bleiben nur das Zertifikat „Touchbar Claude Local“ im Schlüsselbund 
 ## Lizenz
 
 MIT. Maskottchen, Animationen und Session-Erkennung: [Janelle Tan](https://github.com/nokzon/touchbar-claude).
-Befehlsleiste und Statistik: [@SyedAliAsghar-512](https://github.com/SyedAliAsghar-512/touchbar-claude).
+Befehlsleiste, Statistik, Animationen je Tätigkeit, Sessions-Seite, Island und App-Icon: [@SyedAliAsghar-512](https://github.com/SyedAliAsghar-512/touchbar-claude) und Mitwirkende.
 Bühne, Freigaben, zweiter Mac und Diktat: dieser Fork.
 Usage-Daten über die Widget-Datei von [Claude Usage](https://github.com/hamed-elfayome/Claude-Usage-Tracker) (eigenständige App, nicht enthalten).

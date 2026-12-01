@@ -51,6 +51,20 @@ enum ClaudePresence {
         return path.hasSuffix("/node") && arguments(pid).contains { $0.contains("claude-code") || $0.hasSuffix("/claude") }
     }
 
+    /// Whether a process with this short name is running (e.g. "TouchBarServer").
+    static func processRunning(named target: String) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return false }
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 32)
+        size = procs.count * stride
+        guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0 else { return false }
+        return procs.prefix(size / stride).contains { p in
+            withUnsafeBytes(of: p.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) } == target
+        }
+    }
+
     static func isClaude(_ path: String) -> Bool {
         path.contains("/claude/versions/") || (path as NSString).lastPathComponent == "claude"
     }

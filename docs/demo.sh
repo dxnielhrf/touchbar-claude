@@ -96,8 +96,8 @@ defaults write $APP demoMic -bool YES; png dictation 1.5
 
 # 11 Commands page (most used first) and the stats page behind the ring
 defaults write $APP demoMic -bool NO
-defaults write $APP demoPage -int 1; png page-commands 2
-defaults write $APP demoPage -int 2; png page-stats 2
+defaults write $APP demoPage -int 2; png page-commands 2
+defaults write $APP demoPage -int 3; png page-stats 2
 
 reset
 defaults write $APP demo -bool NO

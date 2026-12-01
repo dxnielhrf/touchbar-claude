@@ -29,7 +29,36 @@ struct Scene {
     var t: Double          // seconds since this mood started
     var title: String
     var subtitle: String
+    var activity: Activity = .build          // what Claude is doing (working)
+    var workSecs: Double = 0                 // how long this turn has been going (coffee, tiredness)
+    var heavy = false                        // context 80%+ full: the mascot sweats
+    var night = false                        // late at night: idle becomes sleeping
+    var celebration: Celebration = .normal   // done: what this turn achieved
 }
+
+/// What Claude is doing, from the tool it is using.
+enum Activity: CaseIterable {
+    case build, read, write, command, web, search, agent, think
+
+    static func from(tool: String) -> Activity {
+        switch tool {
+        case "Bash", "BashOutput", "KillShell", "Monitor": return .command
+        case "Edit", "MultiEdit", "Write", "NotebookEdit", "TodoWrite", "mcp__ccd_turn__update_plan": return .write
+        case "Read": return .read
+        case "Grep", "Glob", "LS", "ToolSearch": return .search
+        case "WebFetch", "WebSearch": return .web
+        case "Task", "Agent": return .agent
+        case "": return .think
+        default:
+            let t = tool.lowercased()
+            if t.contains("browser") || t.contains("chrome") || t.contains("fetch") { return .web }
+            if t.contains("search") || t.contains("find") { return .search }
+            return .build
+        }
+    }
+}
+
+enum Celebration { case normal, commit, push, tests }
 
 // MARK: - Geometry & palette
 
@@ -401,23 +430,28 @@ enum Renderer {
         let t = sc.t
         switch sc.mood {
         case .idle:
+            if sc.night {
+                drawMascot(c, sleepPose(t), bodyProp: { c in drawNightcap(c); if sc.heavy { drawSweat(c, t) } })
+                drawZzz(c, t)
+                return
+            }
             var p = idlePose(t)
             if compact { p.gx = 0 }
-            drawMascot(c, p)
+            drawMascot(c, p, bodyProp: sc.heavy ? { c in drawSweat(c, t) } : nil)
 
         case .waiting:
             let p = waitingPose(t)
-            drawMascot(c, p)
+            drawMascot(c, p, bodyProp: sc.heavy ? { c in drawSweat(c, t) } : nil)
             drawBubble(c, t)
 
         case .working:
-            if !compact { drawWall(c, t) }
-            drawMascot(c, workingPose(t), prop: drawHammer)
-            drawSparks(c, t)
+            drawWork(c, sc, compact: compact)
 
         case .done:
+            confettiColors = celebrationPalette(sc.celebration)
             drawConfetti(c, t)      // behind the mascot
             if t < celebrateDuration {
+                drawCelebrationProp(c, sc.celebration, t)
                 drawStompSprite(c, Int(t / stompFrame) % 8)
             } else {
                 let tf = t - celebrateDuration
@@ -694,7 +728,7 @@ enum Renderer {
         [(17, 149, 0), (147, 176, 1)],
         [(17, 203, 1)],
     ]
-    private static let confettiColors: [CGColor] = [rgb(0xD97757), rgb(0xC46686), rgb(0x6A9BCC)]
+    static var confettiColors: [CGColor] = [rgb(0xD97757), rgb(0xC46686), rgb(0x6A9BCC)]
 
     private static func drawConfetti(_ c: CGContext, _ t: Double) {
         // Burst 1 fires one frame in, when the right hand is up; burst 2 (mirrored, from the
@@ -795,5 +829,615 @@ enum Renderer {
         let subX = x + titleCol + 10
         sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: max(0, maxX - subX), height: sub.size().height),
                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
+
+// MARK: - More scenes: one animation per activity, coffee, sweat, sleep, celebrations
+//
+// Same rules as above: everything is rectangles on the mascot's unit grid (body x 11...96,
+// y 0...60, ground at 86), redrawn every frame from the time alone.
+
+private enum C2 {
+    static let blue = rgb(0x6A9BCC)
+    static let blueDark = rgb(0x4F7FB0)
+    static let green = rgb(0x8BD17C)
+    static let greenDark = rgb(0x5FAE52)
+    static let screen = rgb(0x15171A)
+    static let yellow = rgb(0xF2C14E)
+    static let pink = rgb(0xE8899B)
+    static let lead = rgb(0x3A3A3A)
+    static let sweat = rgb(0x9FD3F5)
+    static let capBlue = rgb(0x3F57A8)
+    static let mug = rgb(0xF4F1EA)
+    static let coffee = rgb(0x6B4226)
+    static let red = rgb(0xE4574F)
+    static let flame = rgb(0xF59E3A)
+}
+
+private func celebrationPalette(_ k: Celebration) -> [CGColor] {
+    switch k {
+    case .normal: return [rgb(0xD97757), rgb(0xC46686), rgb(0x6A9BCC)]
+    case .commit: return [rgb(0xF2C14E), rgb(0xD97757), rgb(0xF4F1EA)]
+    case .push:   return [rgb(0x6A9BCC), rgb(0xF59E3A), rgb(0xF4F1EA)]
+    case .tests:  return [rgb(0x8BD17C), rgb(0x5FAE52), rgb(0xF4F1EA)]
+    }
+}
+
+/// Pixel glyphs: "#" = filled cell.
+private func glyph(_ c: CGContext, _ rows: [String], x: CGFloat, y: CGFloat, px: CGFloat, color: CGColor) {
+    var rects: [CGRect] = []
+    for (r, row) in rows.enumerated() {
+        for (col, ch) in row.enumerated() where ch == "#" {
+            rects.append(CGRect(x: x + CGFloat(col) * px, y: y + CGFloat(r) * px, width: px + 0.2, height: px + 0.2))
+        }
+    }
+    c.setFillColor(color)
+    c.beginPath(); c.addRects(rects); c.fillPath()
+}
+
+// MARK: Poses
+
+private func readPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    // Eyes run along a line, then snap back to the start of the next one.
+    let u = fmod(t, 1.4)
+    p.eyeDX = u < 1.15 ? CGFloat(lerp(-4, 4, u / 1.15)) : CGFloat(lerp(4, -4, power2Out(seg(u, 1.15, 1.4))))
+    p.eyeDY = 4
+    if fmod(t, 4.3) > 4.18 { p.blink = 0.15 }
+    p.lArm.dx = 11; p.rArmHidden = true          // the hands are drawn on the book instead
+    p.bodyRot = CGFloat(sin(t * 2 * .pi / 5.6)) * 1.2
+    return p
+}
+
+private func writePose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    blink(&p, t)
+    p.eyeDX = 4; p.eyeDY = 1
+    p.rArmHidden = true                          // drawn as a stretchy arm out to the pencil
+    p.bodyRot = 2; p.bodyDX = 2
+    for i in 0..<4 { p.legRot[i] = 1.5 }
+    return p
+}
+
+private func typePose(_ t: Double) -> Pose {
+    var p = Pose()
+    let k = t * 2 * .pi * 3.2                    // quick alternating key presses
+    p.rArm.dy = CGFloat(max(0, sin(k))) * 4
+    p.lArm.dy = CGFloat(max(0, sin(k + .pi))) * 4
+    p.rArmReach = 11
+    p.bodyRot = 2.5; p.bodyDX = 2
+    p.bodyDY = CGFloat(abs(sin(k))) * 0.8
+    p.eyeDX = 4; p.eyeDY = 2
+    blink(&p, t)
+    for i in 0..<4 { p.legRot[i] = 2 }
+    return p
+}
+
+private func globePose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    blink(&p, t)
+    // A flick of the hand every 1.8 s keeps the globe spinning.
+    let u = fmod(t, 1.8)
+    p.rArmReach = 11
+    p.rArm.rot = u < 0.18 ? CGFloat(-40 * sineOut(u / 0.18)) : CGFloat(-40 * (1 - power2InOut(seg(u, 0.18, 0.6))))
+    p.eyeDX = 4; p.eyeDY = CGFloat(-1 + sin(t * 1.7))
+    return p
+}
+
+private func searchPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    let sweep = sin(t * 2 * .pi / 2.2)
+    p.rArm.rot = CGFloat(18 + 26 * sweep)        // magnifier sweeps over the ground
+    p.rArmReach = 11
+    p.eyeDX = 4; p.eyeDY = CGFloat(3 + 2 * sweep)
+    p.bodyRot = CGFloat(3 + 2 * sweep); p.bodyDX = 2
+    for i in 0..<4 { p.legRot[i] = p.bodyRot * 0.7 }
+    if fmod(t, 3.1) > 3.0 { p.blink = 0.15 }
+    return p
+}
+
+private func directPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    blink(&p, t)
+    // Points the helpers on their way: arm up, small bounce on every send-off.
+    let u = fmod(t, 1.1)
+    p.rArmReach = 11
+    p.rArm.rot = CGFloat(-55 + 12 * sin(u / 1.1 * 2 * .pi))
+    p.gy = u < 0.2 ? CGFloat(-3 * sin(u / 0.2 * .pi)) : 0
+    p.eyeDX = 4; p.eyeDY = -1
+    return p
+}
+
+private func thinkPose(_ t: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    p.eyeDX = 3; p.eyeDY = -3
+    let look = fmod(t, 5.0)
+    if look > 2.4 && look < 3.6 { p.eyeDX = -2 }              // glance the other way, mid-thought
+    if fmod(t, 4.1) > 3.98 { p.blink = 0.15 }
+    p.bodyRot = CGFloat(sin(t * 2 * .pi / 3.4)) * 2
+    return p
+}
+
+private func coffeePose(_ t: Double, sip: Double) -> Pose {
+    var p = Pose()
+    breathe(&p, t)
+    p.eyes = sip > 0.35 && sip < 0.75 ? .happy : .normal
+    p.lArm.dx = 11                                              // hand drawn holding the mug
+    p.bodyRot = CGFloat(-3 * sin(sip * .pi))
+    p.eyeDX = -2
+    return p
+}
+
+private func sleepPose(_ t: Double) -> Pose {
+    var p = Pose()
+    let b = sin(t * 2 * .pi / 4.2)
+    p.legHipPivot = true
+    let low: CGFloat = 10
+    p.bodyDY = low + CGFloat(b) * 0.8
+    p.bodySY = 1 + 0.025 * CGFloat(b)
+    for i in 0..<4 { p.legLift[i] = low }
+    p.blink = 0.12
+    p.eyeDY = 3
+    p.lArm.dy = 6; p.rArm.dy = 6
+    return p
+}
+
+/// Little walking helper for the agent scene.
+private func miniPose(_ t: Double) -> Pose {
+    var p = Pose()
+    let phase = t / 0.22 * 2 * .pi
+    p.legHipPivot = true
+    for i in 0..<4 { p.legLift[i] = sin(phase + (i % 2 == 0 ? 0 : .pi)) > 0.15 ? 9 : 2 }
+    p.bodyDY = 2 + CGFloat(abs(sin(phase))) * 2
+    p.eyeDX = 4
+    return p
+}
+
+extension Renderer {
+
+    // MARK: Working: pick the scene for the activity, with coffee breaks and tiredness
+
+    static func drawWork(_ c: CGContext, _ sc: Scene, compact: Bool) {
+        let tired = sc.workSecs > 30 * 60
+        let t = tired ? sc.t * 0.8 : sc.t                            // a tired mascot works slower
+        // After 10 minutes: a coffee break of 4 s every 22 s.
+        if sc.workSecs > 10 * 60 {
+            let u = fmod(sc.t, 22)
+            if u > 17.5 {
+                let sip = (u - 17.5) / 4.5
+                var p = coffeePose(sc.t, sip: sip)
+                if tired { p.blink = min(p.blink, 0.5) }
+                drawMascot(c, p, bodyProp: { c in drawMug(c, sip, sc.t); if sc.heavy { drawSweat(c, sc.t) } })
+                return
+            }
+        }
+        let sweat: ((CGContext) -> Void)? = sc.heavy ? { c in drawSweat(c, t) } : nil
+        func tiredEyes(_ p: inout Pose) {
+            guard tired else { return }
+            if p.eyes == .normal { p.blink = min(p.blink, 0.45) }
+            p.bodyDY += 2
+        }
+        switch sc.activity {
+        case .build:
+            if !compact { drawWall(c, t) }
+            var p = workingPose(t); tiredEyes(&p)
+            drawMascot(c, p, prop: drawHammer, bodyProp: sweat)
+            drawSparks(c, t)
+        case .read:
+            var p = readPose(t); tiredEyes(&p)
+            drawMascot(c, p, bodyProp: { c in drawBook(c, t); sweat?(c) })
+        case .write:
+            if !compact { drawEasel(c, t) }
+            var p = writePose(t); tiredEyes(&p)
+            drawMascot(c, p, bodyProp: sweat)
+            drawPencilArm(c, t, p)
+        case .command:
+            if !compact { drawLaptop(c, t) }
+            var p = typePose(t); tiredEyes(&p)
+            drawMascot(c, p, bodyProp: sweat)
+        case .web:
+            if !compact { drawGlobe(c, t) }
+            var p = globePose(t); tiredEyes(&p)
+            drawMascot(c, p, bodyProp: sweat)
+        case .search:
+            if !compact { drawCodeGround(c, t) }
+            var p = searchPose(t); tiredEyes(&p)
+            drawMascot(c, p, prop: drawMagnifier, bodyProp: sweat)
+        case .agent:
+            if !compact { drawMinis(c, t) }
+            var p = directPose(t); tiredEyes(&p)
+            drawMascot(c, p, bodyProp: sweat)
+        case .think:
+            var p = thinkPose(t); tiredEyes(&p)
+            drawMascot(c, p, bodyProp: sweat)
+            drawThought(c, t)
+        }
+    }
+
+    // MARK: Read: an open book held in front, pages turning
+
+    static func drawBook(_ c: CGContext, _ t: Double) {
+        let top: CGFloat = 31, bottom: CGFloat = 55
+        c.setFillColor(C2.blueDark)                                     // cover
+        c.fill(CGRect(x: 20, y: top - 1, width: 68, height: bottom - top + 3))
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: 23, y: top, width: 30, height: bottom - top))  // left page
+        c.fill(CGRect(x: 55, y: top, width: 30, height: bottom - top))  // right page
+        c.setFillColor(CGColor(gray: 0.55, alpha: 1))
+        c.fill(CGRect(x: 53, y: top, width: 2, height: bottom - top))   // spine
+        // Text lines: the right page fills in as the eyes read along.
+        let read = fmod(t, 1.4 * 5) / 1.4
+        c.setFillColor(CGColor(gray: 0.62, alpha: 1))
+        let widths: [CGFloat] = [22, 18, 24, 15, 20]
+        for i in 0..<5 {
+            let y = top + 4 + CGFloat(i) * 4
+            c.fill(CGRect(x: 26, y: y, width: widths[(i + 2) % 5], height: 1.6))
+            let shade: CGFloat = Double(i) < read ? 0.38 : 0.62          // lines already read darken
+            c.setFillColor(CGColor(gray: shade, alpha: 1))
+            c.fill(CGRect(x: 58, y: y, width: widths[i], height: 1.6))
+            c.setFillColor(CGColor(gray: 0.62, alpha: 1))
+        }
+        // Page turn every 7 s: a page swings from the right page over to the left.
+        let f = fmod(t, 7.0)
+        if f > 6.55 {
+            let k = power2InOut((f - 6.55) / 0.45)
+            let w = CGFloat(abs(cos(k * .pi))) * 30
+            let x = k < 0.5 ? 55 : 53 - w
+            c.setFillColor(k < 0.5 ? C.paper : CGColor(gray: 0.86, alpha: 1))
+            c.fill(CGRect(x: x, y: top - 2 * CGFloat(sin(k * .pi)), width: max(1, w), height: bottom - top))
+        }
+        // Hands on the book's edges.
+        c.setFillColor(C.clay)
+        c.fill(CGRect(x: 10, y: 38, width: 14, height: 14))
+        c.fill(CGRect(x: 84, y: 38, width: 14, height: 14))
+    }
+
+    // MARK: Write: a sheet on an easel, lines written one by one
+
+    private static let easel = (x: CGFloat(124), y: CGFloat(14), w: CGFloat(50), h: CGFloat(44))
+    private static let lineCount = 5, lineTime = 1.15
+
+    private static func pencilTip(_ t: Double) -> (CGPoint, Int, Double) {
+        let cycle = Double(lineCount) * lineTime + 0.8
+        let u = fmod(t, cycle)
+        let line = min(lineCount - 1, Int(u / lineTime))
+        let prog = u >= Double(lineCount) * lineTime ? 1 : fmod(u, lineTime) / lineTime
+        let x = easel.x + 8 + CGFloat(prog) * (easel.w - 16)
+        let y = easel.y + 9 + CGFloat(line) * 7 + CGFloat(sin(t * 38)) * 1.2
+        return (CGPoint(x: x, y: y), line, prog)
+    }
+
+    static func drawEasel(_ c: CGContext, _ t: Double) {
+        let e = easel
+        c.setFillColor(C.wood)                                     // legs to the ground
+        c.fill(CGRect(x: e.x + 6, y: e.y + e.h, width: 4, height: G.ground - e.y - e.h))
+        c.fill(CGRect(x: e.x + e.w - 10, y: e.y + e.h, width: 4, height: G.ground - e.y - e.h))
+        c.fill(CGRect(x: e.x - 2, y: e.y - 2, width: e.w + 4, height: e.h + 4))
+        let cycle = Double(lineCount) * lineTime + 0.8
+        let u = fmod(t, cycle)
+        // Finished sheet slides down and away; a fresh one is already underneath.
+        let slide = u > Double(lineCount) * lineTime + 0.3 ? power2InOut(seg(u, Double(lineCount) * lineTime + 0.3, cycle)) : 0
+        c.saveGState()
+        c.clip(to: CGRect(x: e.x, y: e.y, width: e.w, height: e.h))
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: e.x, y: e.y, width: e.w, height: e.h))
+        c.translateBy(x: 0, y: CGFloat(slide) * e.h)
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: e.x, y: e.y, width: e.w, height: e.h))
+        let (_, line, prog) = pencilTip(t)
+        c.setFillColor(C2.lead)
+        for i in 0..<lineCount {
+            let full = i < line || (u >= Double(lineCount) * lineTime)
+            let w = (e.w - 16) * (full ? 1 : (i == line ? CGFloat(prog) : 0))
+            guard w > 0 else { continue }
+            // Handwriting: short dashes with small gaps.
+            var x: CGFloat = 0
+            var k = LCG(i * 7 + 3)
+            while x < w {
+                let dash = CGFloat(4 + 6 * k.next())
+                c.fill(CGRect(x: e.x + 8 + x, y: e.y + 8 + CGFloat(i) * 7, width: min(dash, w - x), height: 1.8))
+                x += dash + 2.5
+            }
+        }
+        c.restoreGState()
+        c.setFillColor(C.gold)                                     // clip at the top
+        c.fill(CGRect(x: e.x + e.w / 2 - 7, y: e.y - 5, width: 14, height: 6))
+    }
+
+    /// Right arm stretched out from the body to the pencil on the easel.
+    static func drawPencilArm(_ c: CGContext, _ t: Double, _ p: Pose) {
+        let (tip, _, _) = pencilTip(t)
+        let handX = tip.x - 21, handY = tip.y - 6
+        c.saveGState()
+        c.translateBy(x: p.gx + p.bodyDX, y: p.gy + p.bodyDY)
+        c.setFillColor(C.clay)
+        let armY = min(max(handY, 18), 44)
+        c.fill(CGRect(x: 90, y: armY + 1, width: handX - 88, height: 10))     // arm
+        c.fill(CGRect(x: handX, y: handY, width: 12, height: 12))            // hand
+        c.restoreGState()
+        // Pencil (world space so the tip stays on the line).
+        c.setFillColor(C2.pink); c.fill(CGRect(x: tip.x - 25, y: tip.y - 3, width: 4, height: 5))
+        c.setFillColor(C2.yellow); c.fill(CGRect(x: tip.x - 21, y: tip.y - 3, width: 14, height: 5))
+        c.setFillColor(rgb(0xE9C9A0)); c.fill(CGRect(x: tip.x - 7, y: tip.y - 2.5, width: 4, height: 4))
+        c.setFillColor(C2.lead); c.fill(CGRect(x: tip.x - 3, y: tip.y - 1.5, width: 3, height: 2.5))
+        // Hand drawn again over the pencil so it grips it.
+        c.saveGState()
+        c.translateBy(x: p.gx + p.bodyDX, y: p.gy + p.bodyDY)
+        c.setFillColor(C.clay)
+        c.fill(CGRect(x: handX + 2, y: handY + 1, width: 9, height: 10))
+        c.restoreGState()
+    }
+
+    // MARK: Command: a laptop, output scrolling on the screen
+
+    static func drawLaptop(_ c: CGContext, _ t: Double) {
+        let sx: CGFloat = 124, sy: CGFloat = 40, sw: CGFloat = 56, sh: CGFloat = 38
+        c.setFillColor(C.steelDark)
+        c.fill(CGRect(x: sx - 3, y: sy - 3, width: sw + 6, height: sh + 6))          // lid
+        c.setFillColor(C2.screen)
+        c.fill(CGRect(x: sx, y: sy, width: sw, height: sh))
+        c.setFillColor(C.steel)
+        c.fill(CGRect(x: sx - 10, y: G.ground - 5, width: sw + 20, height: 5))         // base
+        c.setFillColor(C.steelDark)
+        c.fill(CGRect(x: sx - 3, y: sy + sh + 3, width: sw + 6, height: G.ground - 5 - sy - sh - 3))   // hinge
+        // One new line every 0.42 s; the screen holds 6 and scrolls.
+        let step = 0.42
+        let n = Int(t / step)
+        let partial = fmod(t, step) / step
+        let rows = 6
+        c.saveGState()
+        c.clip(to: CGRect(x: sx, y: sy, width: sw, height: sh))
+        let first = max(0, n - rows + 1)
+        for line in first...n {
+            let row = line - first
+            let y = sy + 4 + CGFloat(row) * 5.6
+            var r = LCG(line * 31 + 7)
+            let full = CGFloat(12 + (sw - 20) * r.next())
+            let w = line == n ? full * CGFloat(min(1, partial * 1.6)) : full
+            let isPrompt = line % 4 == 0
+            if isPrompt {
+                c.setFillColor(C.clay); c.fill(CGRect(x: sx + 3, y: y, width: 3, height: 2.6))
+            }
+            c.setFillColor(isPrompt ? C.paper : (r.next() > 0.8 ? C.gold : C2.green))
+            c.fill(CGRect(x: sx + (isPrompt ? 8 : 3), y: y, width: w, height: 2.6))
+            if line == n, fmod(t, 0.5) < 0.3 {                                         // blinking cursor
+                c.setFillColor(C.paper)
+                c.fill(CGRect(x: sx + (isPrompt ? 9 : 4) + w, y: y - 0.4, width: 3, height: 3.4))
+            }
+        }
+        c.restoreGState()
+    }
+
+    // MARK: Web: a spinning globe on a stand
+
+    static func drawGlobe(_ c: CGContext, _ t: Double) {
+        let cx: CGFloat = 152, cy: CGFloat = 46, r: CGFloat = 22, px: CGFloat = 3.5
+        c.setFillColor(C.wood)
+        c.fill(CGRect(x: cx - 12, y: G.ground - 4, width: 24, height: 4))
+        c.fill(CGRect(x: cx - 2, y: cy + r, width: 4, height: G.ground - 4 - cy - r))
+        c.setFillColor(C.steel)                                               // meridian ring
+        c.fill(CGRect(x: cx + r + 1, y: cy - 6, width: 3, height: 12))
+        // A flick every 1.8 s speeds it up, then it slows down.
+        let u = fmod(t, 1.8)
+        let spin = Double(Int(t / 1.8)) * 1.6 + 1.6 * power2Out(min(1, u / 1.2))
+        var y = -r
+        while y < r {
+            var x = -r
+            while x < r {
+                let dx = x + px / 2, dy = y + px / 2
+                if dx * dx + dy * dy <= r * r {
+                    let lat = asin(Double(dy / r))
+                    let lon = asin(max(-1, min(1, Double(dx) / (Double(r) * max(0.2, cos(lat)))))) + spin
+                    let land = sin(lon * 2.0) + cos(lat * 3.2 + lon) * 0.9 + sin(lon * 5 + lat * 2) * 0.35 > 0.75
+                    let edge = (dx * dx + dy * dy) > (r - 4) * (r - 4) && dx > 0
+                    c.setFillColor(land ? (edge ? C2.greenDark : C2.green) : (edge ? C2.blueDark : C2.blue))
+                    c.fill(CGRect(x: cx + x, y: cy + y, width: px + 0.2, height: px + 0.2))
+                }
+                x += px
+            }
+            y += px
+        }
+        // Shine
+        c.setFillColor(CGColor(gray: 1, alpha: 0.35))
+        c.fill(CGRect(x: cx - r * 0.55, y: cy - r * 0.6, width: px * 2, height: px))
+    }
+
+    // MARK: Search: magnifier over a row of code blocks
+
+    static func drawMagnifier(_ c: CGContext) {
+        // Arm space: hand around x 107...118, y 22...44 (long arm).
+        c.setFillColor(C.wood)
+        c.fill(CGRect(x: 112, y: 30, width: 14, height: 5))                    // handle
+        c.setFillColor(CGColor(srgbRed: 0.78, green: 0.9, blue: 1, alpha: 0.6))
+        c.fill(CGRect(x: 129, y: 22, width: 16, height: 20))                   // glass
+        c.setFillColor(C.steel)
+        c.fill(CGRect(x: 126, y: 19, width: 22, height: 3))
+        c.fill(CGRect(x: 126, y: 42, width: 22, height: 3))
+        c.fill(CGRect(x: 126, y: 22, width: 3, height: 20))
+        c.fill(CGRect(x: 145, y: 22, width: 3, height: 20))
+        c.setFillColor(C.clay)
+        c.fill(CGRect(x: G.rArm.minX, y: G.rArm.minY, width: G.rArm.width + 11, height: G.rArm.height))
+    }
+
+    static func drawCodeGround(_ c: CGContext, _ t: Double) {
+        // Blocks of "code" on the ground; the one under the glass lights up.
+        let sweep = (sin(t * 2 * .pi / 2.2) + 1) / 2
+        let lensX = 128 + CGFloat(sweep) * 52
+        var x: CGFloat = 118
+        var k = LCG(11)
+        while x < 205 {
+            let w = CGFloat(5 + 9 * k.next())
+            let hit = abs(x + w / 2 - lensX) < 9
+            c.setFillColor(hit ? C.gold : CGColor(gray: 0.45, alpha: 1))
+            c.fill(CGRect(x: x, y: G.ground - 4, width: w, height: 3))
+            if k.next() > 0.5 {
+                c.setFillColor(hit ? C.paper : CGColor(gray: 0.32, alpha: 1))
+                c.fill(CGRect(x: x + 2, y: G.ground - 9, width: w * 0.7, height: 3))
+            }
+            x += w + 3
+        }
+    }
+
+    // MARK: Agent: little helpers marching off to work
+
+    static func drawMinis(_ c: CGContext, _ t: Double) {
+        let period = 3.3, gap = 1.1
+        for i in 0..<3 {
+            let lt = t - Double(i) * gap
+            guard lt >= 0 else { continue }
+            let u = fmod(lt, period) / period
+            let x = 112 + CGFloat(u) * 120
+            c.saveGState()
+            let s: CGFloat = 0.34
+            c.translateBy(x: x, y: G.ground * (1 - s))
+            c.scaleBy(x: s, y: s)
+            var p = miniPose(lt)
+            p.gy = u < 0.08 ? CGFloat(-20 * sin(u / 0.08 * .pi)) : 0       // hop out of the big one
+            drawMascot(c, p)
+            c.restoreGState()
+        }
+    }
+
+    // MARK: Think: thought bubble with typing dots
+
+    static func drawThought(_ c: CGContext, _ t: Double) {
+        let u = fmod(t, 3.0)
+        let dots: [(CGFloat, CGFloat, CGFloat, Double)] = [(100, 0, 3, 0.0), (106, -7, 4.5, 0.25), (114, -15, 6, 0.5)]
+        c.setFillColor(C.paper)
+        for (x, y, sz, at) in dots where u >= at {
+            c.fill(CGRect(x: x, y: y, width: sz, height: sz))
+        }
+        guard u >= 0.75 else { return }
+        // Cloud: a few overlapping blocks, then three dots that bounce in turn.
+        let bx: CGFloat = 122, by: CGFloat = -19
+        c.fill(CGRect(x: bx, y: by + 3, width: 36, height: 12))
+        c.fill(CGRect(x: bx + 4, y: by, width: 28, height: 18))
+        c.setFillColor(C.eye)
+        for i in 0..<3 {
+            let ph = t * 2 * .pi / 0.9 - Double(i) * 0.9
+            let hop = CGFloat(max(0, sin(ph))) * 2.5
+            c.fill(CGRect(x: bx + 8 + CGFloat(i) * 8, y: by + 7 - hop, width: 4, height: 4))
+        }
+    }
+
+    // MARK: Coffee break
+
+    static func drawMug(_ c: CGContext, _ sip: Double, _ t: Double) {
+        // Raised to the face and tipped while drinking.
+        let up = sip < 0.25 ? power2Out(sip / 0.25) : (sip > 0.8 ? 1 - power2InOut((sip - 0.8) / 0.2) : 1)
+        let mx: CGFloat = 4, my: CGFloat = 40 - CGFloat(up) * 16
+        c.saveGState()
+        c.translateBy(x: mx + 8, y: my + 8)
+        c.rotate(by: rad(CGFloat(-25 * (sip > 0.3 && sip < 0.75 ? 1 : 0)) * CGFloat(up)))
+        c.translateBy(x: -8, y: -8)
+        c.setFillColor(C2.mug)
+        c.fill(CGRect(x: -2, y: -2, width: 18, height: 19))
+        c.fill(CGRect(x: -8, y: 2, width: 6, height: 3)); c.fill(CGRect(x: -8, y: 10, width: 6, height: 3)); c.fill(CGRect(x: -8, y: 2, width: 3, height: 11))
+        c.setFillColor(C2.coffee)
+        c.fill(CGRect(x: 0, y: -0.5, width: 14, height: 3.5))
+        c.setFillColor(C.clay)
+        c.fill(CGRect(x: 10, y: 5, width: 14, height: 14))                         // hand
+        c.restoreGState()
+        // Steam
+        c.setFillColor(CGColor(gray: 1, alpha: 0.55))
+        for i in 0..<3 {
+            let st = fmod(t * 1.3 + Double(i) * 0.33, 1)
+            let sxx = mx + 3 + CGFloat(i) * 4 + CGFloat(sin(st * 6 + Double(i))) * 2
+            c.fill(CGRect(x: sxx, y: my - 4 - CGFloat(st) * 14, width: 2.5, height: 2.5))
+        }
+    }
+
+    // MARK: Sweat (context nearly full)
+
+    static func drawSweat(_ c: CGContext, _ t: Double) {
+        for (i, x) in [CGFloat(6), 99].enumerated() {
+            let u = fmod(t + Double(i) * 0.7, 1.4) / 1.4
+            let y = 4 + CGFloat(u * u) * 26
+            let a = u < 0.75 ? 1.0 : 1 - (u - 0.75) / 0.25
+            c.setFillColor(C2.sweat.copy(alpha: CGFloat(a)) ?? C2.sweat)
+            c.fill(CGRect(x: x, y: y, width: 4, height: 4))
+            c.fill(CGRect(x: x - 1.5, y: y + 4, width: 7, height: 5))
+        }
+    }
+
+    // MARK: Night: cap and Zzz
+
+    static func drawNightcap(_ c: CGContext) {
+        c.setFillColor(C2.capBlue)
+        c.fill(CGRect(x: 58, y: -7, width: 40, height: 7))
+        c.fill(CGRect(x: 64, y: -13, width: 30, height: 6))
+        c.fill(CGRect(x: 72, y: -18, width: 20, height: 5))
+        c.fill(CGRect(x: 86, y: -21, width: 14, height: 4))
+        c.fill(CGRect(x: 96, y: -18, width: 6, height: 8))                      // tip droops over
+        c.setFillColor(C.paper)
+        c.fill(CGRect(x: 55, y: -3, width: 46, height: 5))                       // trim
+        c.fill(CGRect(x: 99, y: -12, width: 8, height: 8))                       // pom-pom
+    }
+
+    private static let zGlyph = ["####", "..#.", ".#..", "####"]
+    static func drawZzz(_ c: CGContext, _ t: Double) {
+        for i in 0..<3 {
+            let u = fmod(t / 3.6 + Double(i) / 3, 1)
+            let px: CGFloat = 1.6 + CGFloat(u) * 1.6
+            let x = 108 + CGFloat(u) * 34 + CGFloat(sin(u * 9)) * 3
+            let y = 6 - CGFloat(u) * 30
+            let a = u < 0.15 ? u / 0.15 : (u > 0.7 ? (1 - u) / 0.3 : 1)
+            glyph(c, zGlyph, x: x, y: y, px: px, color: C.paper.copy(alpha: CGFloat(a)) ?? C.paper)
+        }
+    }
+
+    // MARK: Celebration extras: star for a commit, rocket for a push, check for passing tests
+
+    private static let starGlyph = ["...#...", "..###..", "#######", ".#####.", "..###..", ".##.##.", "##...##"]
+    private static let checkGlyph = ["......##", ".....##.", "##..##..", ".####...", "..##...."]
+    private static let rocketGlyph = ["..#..", ".###.", ".#.#.", ".###.", ".###.", "#####", "#.#.#"]
+
+    static func drawCelebrationProp(_ c: CGContext, _ k: Celebration, _ t: Double) {
+        switch k {
+        case .normal: return
+        case .commit, .tests:
+            let pop = t < 0.35 ? sineOut(t / 0.35) * 1.2 : 1.2 - 0.2 * power2Out(seg(t, 0.35, 0.6))
+            let px = CGFloat(5.2 * pop)
+            let rows = k == .commit ? starGlyph : checkGlyph
+            let w = CGFloat(rows[0].count) * px, h = CGFloat(rows.count) * px
+            let bob = CGFloat(sin(t * 5)) * 2
+            let x = 128 - w / 2, y = -50 - h / 2 + bob
+            if k == .commit {     // sparkle around the star
+                c.setFillColor(C.paper)
+                for i in 0..<4 {
+                    let a = Double(i) * .pi / 2 + t * 2
+                    c.fill(CGRect(x: 126 + CGFloat(cos(a)) * 30, y: -52 + CGFloat(sin(a)) * 24, width: 4, height: 4))
+                }
+            }
+            glyph(c, rows, x: x, y: y, px: px, color: k == .commit ? C.gold : C2.green)
+        case .push:
+            let u = seg(t, 0.15, 2.6)
+            let x: CGFloat = 132, y = 70 - CGFloat(power3In(u)) * 170
+            let px: CGFloat = 6
+            // Smoke puffs left behind
+            c.setFillColor(CGColor(gray: 0.85, alpha: 0.7))
+            for i in 0..<5 {
+                let pu = u - Double(i) * 0.08
+                guard pu > 0 else { continue }
+                let py = 70 - CGFloat(power3In(pu)) * 170 + 30
+                let sz = CGFloat(4 + i * 2)
+                c.fill(CGRect(x: x + 10 - sz / 2 + CGFloat(i % 2 == 0 ? -3 : 3), y: py, width: sz, height: sz))
+            }
+            glyph(c, rocketGlyph, x: x, y: y, px: px, color: C.paper)
+            c.setFillColor(C2.blue)
+            c.fill(CGRect(x: x + 2 * px, y: y + 2 * px, width: px, height: px))        // window
+            let flick = fmod(t, 0.12) < 0.06
+            c.setFillColor(C2.flame)
+            c.fill(CGRect(x: x + px, y: y + 7 * px, width: 3 * px, height: flick ? 2 * px : 1.3 * px))
+            c.setFillColor(C.gold)
+            c.fill(CGRect(x: x + 2 * px, y: y + 7 * px, width: px, height: flick ? 3 * px : 2 * px))
+        }
     }
 }
