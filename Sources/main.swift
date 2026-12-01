@@ -660,26 +660,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             let track = NSBezierPath()
             track.appendArc(withCenter: c, radius: radius, startAngle: 0, endAngle: 360)
             track.lineWidth = 3
-            NSColor(white: 1, alpha: 0.22).setStroke()
+            NSColor(white: 1, alpha: pct == nil ? 0.12 : 0.25).setStroke()
             track.stroke()
-            if let p = pct {
-                let frac = CGFloat(min(max(p, 0), 100)) / 100
-                let col: NSColor = p >= 90 ? .systemRed : p >= 70 ? .systemOrange : .systemGreen
-                if frac > 0 {
-                    let arc = NSBezierPath()   // clockwise from 12 o'clock
-                    arc.appendArc(withCenter: c, radius: radius, startAngle: 90, endAngle: 90 - 360 * frac, clockwise: true)
-                    arc.lineWidth = 3
-                    arc.lineCapStyle = .round
-                    col.setStroke()
-                    arc.stroke()
-                }
-                let t = NSAttributedString(string: "\(p)", attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: p >= 100 ? 8 : 9.5, weight: .semibold),
-                    .foregroundColor: NSColor.white])
-                t.draw(at: NSPoint(x: c.x - t.size().width / 2, y: c.y - t.size().height / 2))
-            } else {
-                let t = NSAttributedString(string: "–", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor(white: 1, alpha: 0.6)])
-                t.draw(at: NSPoint(x: c.x - t.size().width / 2, y: c.y - t.size().height / 2))
+            // Black and white like the Claude Usage menu bar ring: just how full it is, no number.
+            if let p = pct, p > 0 {
+                let arc = NSBezierPath()   // clockwise from 12 o'clock
+                arc.appendArc(withCenter: c, radius: radius, startAngle: 90, endAngle: 90 - 360 * CGFloat(min(p, 100)) / 100, clockwise: true)
+                arc.lineWidth = 3
+                arc.lineCapStyle = .round
+                NSColor.white.setStroke()
+                arc.stroke()
             }
             return true
         }
@@ -742,7 +732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         // Native-looking SF Symbols for "/" and stats; the status page gets a still Claude at its keyboard.
         let cfg = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         nav.setImage(Self.menuIcon(), forSegment: 0)
-        for (i, name, alt) in [(1, "command", "Befehle")] {
+        for (i, name, alt) in [(1, "terminal", "Befehle")] {
             if let img = NSImage(systemSymbolName: name, accessibilityDescription: alt)?.withSymbolConfiguration(cfg) {
                 nav.setImage(img, forSegment: i)
             } else {
