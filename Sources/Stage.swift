@@ -60,6 +60,9 @@ extension StatusModel {
                                  remote: q.host != Self.localHost, pending: [q]))
             }
         }
+        for i in out.indices where out[i].state == "waiting" && out[i].pending.isEmpty {
+            if let gone = bridge.abandoned[out[i].key], gone >= out[i].updated { out[i].state = "idle" }
+        }
         for i in out.indices where !out[i].remote && out[i].parent.isEmpty { out[i].parent = parentOf(out[i].key) }
         let keys = Set(out.map(\.key))
         for i in out.indices {
@@ -196,7 +199,11 @@ enum StageRenderer {
         for b in a.key.utf8 { h = (h &* 33) &+ UInt32(b) }   // djb2: same colour on every launch
         return hats[Int(h % UInt32(hats.count))]
     }
-    static func style(_ a: Actor) { Renderer.tint = tint(a); Renderer.hat = hat(a) }
+    static func style(_ a: Actor) {
+        Renderer.tint = tint(a); Renderer.hat = hat(a)
+        Renderer.signIsQuestion = a.asking
+        Renderer.signColor = a.asking ? Renderer.questionColor : Renderer.permissionColor
+    }
     static func unstyle() { Renderer.tint = Renderer.localTint; Renderer.hat = nil }
 
     /// Who stands big: the one you just tapped (for 20 s), else whoever needs you, else your last pick,
@@ -252,7 +259,7 @@ enum StageRenderer {
     }
 
     static func mood(_ a: Actor) -> Mood {
-        if a.needsYou { return .waiting }
+        if a.needsYou || a.asking { return .waiting }
         switch a.state {
         case "working": return .working
         // Celebrate for a short while, then just stand there (still on the bar, still tappable).
@@ -267,9 +274,11 @@ enum StageRenderer {
         let n = a.pending.count
         if n == 1 { return "\(a.project)\(where_(a)) braucht eine Freigabe · tippen" }
         if n > 1 { return "\(a.project)\(where_(a)) hat \(n) Freigaben · tippen" }
+        if a.asking { return "\(a.project)\(where_(a)) hat eine Rückfrage · tippen öffnet Claude" }
         if a.remote { return "\(a.project)\(where_(a)) braucht dich" }
         return "\(a.project) braucht dich · tippen öffnet Claude"
     }
+
 
     /// A Claude's slot: wider when it has subagents, so their tiny Claudes fit beside it.
     static func slot(_ a: Actor) -> CGFloat { itemW + CGFloat(min(a.subagents, 3)) * 13 + (a.subagents > 0 ? 4 : 0) }
@@ -315,8 +324,7 @@ enum StageRenderer {
             unstyle()
             drawExtras(c, a, body: r, ctx: ctx(a), t: t)
             if !a.pending.isEmpty { drawBadge("\(a.pending.count)", at: CGPoint(x: r.maxX - 2, y: 6)) }
-            else if a.needsYou { drawBadge("!", at: CGPoint(x: r.maxX - 2, y: 6)) }
-            else if a.asking { drawBadge("?", at: CGPoint(x: r.maxX - 2, y: 6), color: askColor) }
+
             hits.append((CGRect(x: x, y: 0, width: slot(a), height: height), a.key))
             x += slot(a)
         }
@@ -353,13 +361,19 @@ enum StageRenderer {
                       scene: Scene(mood: .waiting, t: t, title: "", subtitle: ""), compact: true)
         unstyle()
         let w = min(bubbleWidth(text), bounds.width - 50)
-        drawBubble(bounds: NSRect(x: bounds.minX + 50, y: 4, width: w, height: 22), text: text, mono: false)
+        drawBubble(bounds: NSRect(x: bounds.minX + 50, y: 4, width: w, height: 22), text: text, mono: false,
+                   kind: a.asking ? .question : .permission)
         return bounds.minX + 50 + w
     }
 
-    static func drawBubble(bounds r: NSRect, text: String, mono: Bool) {
+    /// Bubble colour says what kind of thing it is, before you read it: red = permission, blue = question.
+    enum BubbleKind { case permission, question }
+    static func drawBubble(bounds r: NSRect, text: String, mono: Bool, kind: BubbleKind = .permission) {
         guard r.width > 30 else { return }
-        paper.setFill()
+        let (fill, textColor): (NSColor, NSColor) = kind == .question
+            ? (NSColor(srgbRed: 0xB5 / 255, green: 0xD4 / 255, blue: 0xF4 / 255, alpha: 1), NSColor(srgbRed: 0x04 / 255, green: 0x2C / 255, blue: 0x53 / 255, alpha: 1))
+            : (NSColor(srgbRed: 0xF7 / 255, green: 0xC1 / 255, blue: 0xC1 / 255, alpha: 1), NSColor(srgbRed: 0x50 / 255, green: 0x13 / 255, blue: 0x13 / 255, alpha: 1))
+        fill.setFill()
         NSBezierPath(roundedRect: r, xRadius: 11, yRadius: 11).fill()
         let tail = NSBezierPath()
         tail.move(to: NSPoint(x: r.minX + 2, y: r.midY - 4))
@@ -369,7 +383,7 @@ enum StageRenderer {
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         let font = mono ? NSFont.monospacedSystemFont(ofSize: 11, weight: .regular) : NSFont.systemFont(ofSize: 12)
-        let s = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: para])
+        let s = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: textColor, .paragraphStyle: para])
         let h = s.size().height
         s.draw(with: NSRect(x: r.minX + 10, y: r.midY - h / 2, width: r.width - 20, height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }

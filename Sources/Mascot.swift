@@ -722,6 +722,20 @@ enum Renderer {
 
     /// Pixel "?" in the mascot's orange, synced to the shrug: it pops up and tips over as the
     /// hands go up, wobbles while the shrug is held, and lands with a little bounce.
+    /// The sign that hops over a waiting Claude: red "!" = a permission, blue "?" = a question in the chat.
+    static var signIsQuestion = true
+    static var signColor: CGColor = C.clay
+    static let permissionColor = rgb(0xE24B4A)
+    static let questionColor = rgb(0x378ADD)
+    private static let exclamationGlyph = [
+        "..#..",
+        "..#..",
+        "..#..",
+        "..#..",
+        "..#..",
+        ".....",
+        "..#..",
+    ]
     private static let questionGlyph = [
         ".###.",
         "#...#",
@@ -745,9 +759,9 @@ enum Renderer {
         c.translateBy(x: origin.x + w / 2, y: origin.y + h)          // tip from the bottom dot
         c.rotate(by: rad(CGFloat(tilt)))
         c.translateBy(x: -w / 2, y: -h)
-        c.setFillColor(C.clay)
+        c.setFillColor(signColor)
         var rects: [CGRect] = []
-        for (r, row) in questionGlyph.enumerated() {
+        for (r, row) in (signIsQuestion ? questionGlyph : exclamationGlyph).enumerated() {
             for (col, ch) in row.enumerated() where ch == "#" {
                 rects.append(CGRect(x: CGFloat(col) * px, y: CGFloat(r) * px, width: px, height: px))
             }

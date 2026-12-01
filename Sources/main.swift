@@ -416,7 +416,7 @@ final class MascotView: NSView {
             return
         }
         let others = StageRenderer.queueOrder(acts.filter { $0.key != focus.key })
-        if focus.needsYou {
+        if focus.needsYou || focus.asking {
             let qw = StageRenderer.queueWidth(others, maxW: maxQ, offset: model.queueOffset)
             let r = NSRect(x: 0, y: 0, width: bounds.width - qw - (qw > 0 ? 12 : 0), height: bounds.height)
             let end = StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
@@ -435,7 +435,6 @@ final class MascotView: NSView {
             Renderer.textOffset = 0
             StageRenderer.unstyle()
             StageRenderer.drawMinis(c, focus, x: 46, y: 18, t: t)
-            if focus.asking { StageRenderer.drawBadge("?", at: CGPoint(x: 40, y: 7), color: StageRenderer.askColor) }
             h.append((r, focus.key))
             StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, offset: model.queueOffset, ctx: { [model] in model.context($0) }, hits: &h)
         }
@@ -574,6 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if self.model.anyoneNeedsYou { self.showBar(); if self.page == .commands { self.setPage(.status) } }
         }
         model.bridge.start()
+        _ = BuiltinScan.names()   // warm up the built-in command list in the background
         model.tick()
         if onlyWithClaude && !ClaudePresence.isRunning() {
             sleep()   // started at login with no Claude around: stay out of sight until one starts

@@ -56,6 +56,8 @@ enum CommandCatalog {
         if let mine = syncedFolder(claude.appendingPathComponent("skills/synced")) {
             skillNames(in: mine).forEach { add("anthropic-skills:\($0)", .plugin) }
         }
+        // Every built-in of the installed Claude Code (e.g. /goal, /btw, /effort), read from its binary.
+        BuiltinScan.names().forEach { add($0, .builtin) }
         // Your most used commands first (from your sessions' transcripts plus taps on the bar), the rest as before.
         let usage = CommandUsage.counts()
         for name in usage.keys.sorted() where usage[name, default: 0] >= 2 { add(name, .builtin) }   // used, but not listed anywhere

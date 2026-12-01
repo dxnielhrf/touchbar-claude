@@ -174,7 +174,7 @@ final class Bridge {
             let key = s("host") + "/" + s("session")
             // Subagents (from any Mac, this one too): counted per session, the session's own state is untouched.
             if s("state") == "sub+" || s("state") == "sub-" {
-                subagents[s("session"), default: 0] += s("state") == "sub+" ? 1 : -1
+                subagents[s("session"), default: 0] += s("state") == "sub+" ? 1 : -1   // never below 0 (see next line)
                 if subagents[s("session"), default: 0] <= 0 { subagents[s("session")] = nil }
                 respond(c, 200, "ok"); onChange?(); return
             }
@@ -241,8 +241,14 @@ final class Bridge {
     private func remove(_ q: Request) {
         guard let i = requests.firstIndex(where: { $0 === q }) else { return }
         requests.remove(at: i)
+        // The hook went away without an answer from the bar (dialog answered, Esc, denied: Claude ends
+        // the hook then, with no event after it). The session isn't waiting for a permission any more.
+        if q.conn != nil { abandoned[q.session] = Date().timeIntervalSince1970 }
         onChange?()
     }
+
+    /// When a session's permission request ended without an answer from the bar.
+    private(set) var abandoned: [String: Double] = [:]
 
     private func dropStaleRemotes() {
         let now = Date().timeIntervalSince1970
