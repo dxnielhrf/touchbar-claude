@@ -27,7 +27,6 @@ extension StatusModel {
     var actors: [Actor] {
         let now = Date().timeIntervalSince1970
         var out: [Actor] = sessions.compactMap { s in
-            if s.state == "done", now - s.since > Self.doneHold * 10 { return nil }
             if s.state == "working", now - s.updated > Self.staleWorking { return nil }
             let m = meta(s.id)
             let project = m.count > 4 && !m[4].isEmpty ? m[4] : (m.count > 1 ? (m[1] as NSString).lastPathComponent : "Claude")
@@ -106,7 +105,7 @@ enum StageRenderer {
         var title = a.project
         if a.remote { title += " · \(a.host)" }
         var parts: [String] = []
-        switch mood(a) {
+        switch a.state == "done" ? .done : mood(a) {
         case .working:
             parts.append(StatusModel.label(for: a.tool))
             if a.workStart > 0 { parts.append(StatusModel.duration(now - a.workStart)) }
@@ -131,7 +130,12 @@ enum StageRenderer {
 
     static func mood(_ a: Actor) -> Mood {
         if a.needsYou { return .waiting }
-        switch a.state { case "working": return .working; case "done": return .done; default: return .idle }
+        switch a.state {
+        case "working": return .working
+        // Celebrate for a short while, then just stand there (still on the bar, still tappable).
+        case "done": return Date().timeIntervalSince1970 - a.workStart < StatusModel.doneHold ? .done : .idle
+        default: return .idle
+        }
     }
 
     static func where_(_ a: Actor) -> String { a.remote ? " (\(a.host))" : "" }

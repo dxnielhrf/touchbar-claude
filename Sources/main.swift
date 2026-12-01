@@ -46,7 +46,7 @@ final class StatusModel {
     struct Session { var id: String; var state: String; var since: Double; var workStart: Double; var updated: Double; var tool: String }
 
     static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/sessions")
-    static let doneHold: Double = 60         // wave the flag this long, then go back to idle
+    static let doneHold: Double = 45         // wave the flag this long, then stand still (still tappable)
     static let staleWorking: Double = 20 * 60
 
     private(set) var mood: Mood = .idle
@@ -532,7 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
         bar = NSTouchBar()
         bar.delegate = self
-        bar.defaultItemIdentifiers = [mainId, micId, navId]
+        bar.defaultItemIdentifiers = [mainId, navId, micId]   // mic at the far right
 
         let tray = NSCustomTouchBarItem(identifier: trayId)
         tray.view = trayView
@@ -681,15 +681,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             ])
         }
 
-        nav = NSSegmentedControl(labels: ["", "/", ""], trackingMode: .selectOne, target: self, action: #selector(navChanged(_:)))
-        nav.setImage(Self.menuIcon(), forSegment: 0)
-        if let chart = NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Stats") {
-            nav.setImage(chart, forSegment: 2)
-        } else {
-            nav.setLabel("Stats", forSegment: 2)
+        nav = NSSegmentedControl(labels: ["", "", ""], trackingMode: .selectOne, target: self, action: #selector(navChanged(_:)))
+        // Native-looking SF Symbols for "/" and stats; the status page gets a still Claude at its keyboard.
+        let cfg = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        nav.setImage(Self.typingIcon(), forSegment: 0)
+        for (i, name, alt) in [(1, "command", "Befehle"), (2, "chart.bar.xaxis", "Statistik")] {
+            if let img = NSImage(systemSymbolName: name, accessibilityDescription: alt)?.withSymbolConfiguration(cfg) {
+                nav.setImage(img, forSegment: i)
+            } else {
+                nav.setLabel(alt, forSegment: i)
+            }
         }
-        nav.setLabel("/", forSegment: 1)
-        nav.font = .systemFont(ofSize: 17, weight: .semibold)
         for i in 0..<3 { nav.setWidth((Self.navWidth - 8) / 3, forSegment: i) }
         nav.widthAnchor.constraint(equalToConstant: Self.navWidth).isActive = true
         setPage(.status)
@@ -919,6 +921,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         showBar()
         setPage(.status)
         model.startPreview(m)
+    }
+
+    /// Claude sitting at a little keyboard, not animated (status page button).
+    private static func typingIcon() -> NSImage {
+        NSImage(size: NSSize(width: 30, height: 22), flipped: true) { r in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            Renderer.draw(c, bounds: NSRect(x: 3, y: 0, width: 24, height: 16),
+                          scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""), compact: true)
+            // keyboard: a light slab with two rows of keys, in front of his feet
+            c.setFillColor(NSColor(white: 0.82, alpha: 1).cgColor)
+            c.addPath(CGPath(roundedRect: CGRect(x: 2, y: 14, width: 26, height: 7), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
+            c.fillPath()
+            c.setFillColor(NSColor(white: 0.45, alpha: 1).cgColor)
+            for row in 0..<2 {
+                for k in 0..<6 { c.fill(CGRect(x: 4 + CGFloat(k) * 4, y: 15.5 + CGFloat(row) * 2.6, width: 2.6, height: 1.6)) }
+            }
+            return true
+        }
     }
 
     private static func menuIcon() -> NSImage {
