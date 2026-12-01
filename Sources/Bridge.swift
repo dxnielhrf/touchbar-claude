@@ -12,6 +12,7 @@ final class Bridge {
         var ctx: Int?
         var updated: Double
         var workStart: Double = 0     // when this turn started working (for "working for 3m")
+        var parent = ""               // session that started this one (sub-chat), if any
     }
 
     final class Request {
@@ -34,6 +35,40 @@ final class Bridge {
 
     private(set) var remote: [String: Remote] = [:]      // "host/session"
     private(set) var requests: [Request] = []            // oldest first
+    private(set) var subagents: [String: Int] = [:]      // running subagents per session id
+    /// Hosts Tailscale reports as offline (lowercased, letters and digits only, e.g. "macmini").
+    private(set) var offlineHosts: Set<String> = []
+
+    static func hostKey(_ h: String) -> String { String(h.lowercased().filter { $0.isLetter || $0.isNumber }) }
+
+    func clearSubagents(_ session: String) { subagents[session] = nil }
+
+    /// Asks the Tailscale app which Macs are online (every minute), so a sleeping Mac mini's Claudes turn grey.
+    private func checkPeers() {
+        let cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        guard FileManager.default.isExecutableFile(atPath: cli) else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: cli)
+            p.arguments = ["status", "--json"]
+            p.standardOutput = out; p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { return }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let peers = o["Peer"] as? [String: [String: Any]] else { return }
+            var off = Set<String>()
+            for peer in peers.values where (peer["Online"] as? Bool) == false {
+                if let h = peer["HostName"] as? String { off.insert(Self.hostKey(h)) }
+                if let d = peer["DNSName"] as? String, let first = d.split(separator: ".").first { off.insert(Self.hostKey(String(first))) }
+            }
+            // A name that is online on another device wins (two Macs once shared a name).
+            for peer in peers.values where (peer["Online"] as? Bool) == true {
+                if let h = peer["HostName"] as? String { off.remove(Self.hostKey(h)) }
+            }
+            DispatchQueue.main.async { self.offlineHosts = off }
+        }
+    }
     var onChange: (() -> Void)?
 
     private var listeners: [String: NWListener] = [:]    // by local address
@@ -50,6 +85,9 @@ final class Bridge {
             self?.rebind()
             self?.dropStaleRemotes()
         }
+        let peerTimer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.checkPeers() }
+        RunLoop.main.add(peerTimer, forMode: .common)
+        checkPeers()
         RunLoop.main.add(timer!, forMode: .common)
     }
 
@@ -134,6 +172,13 @@ final class Bridge {
         switch r.path {
         case "/event":
             let key = s("host") + "/" + s("session")
+            // Subagents (from any Mac, this one too): counted per session, the session's own state is untouched.
+            if s("state") == "sub+" || s("state") == "sub-" {
+                subagents[s("session"), default: 0] += s("state") == "sub+" ? 1 : -1
+                if subagents[s("session"), default: 0] <= 0 { subagents[s("session")] = nil }
+                respond(c, 200, "ok"); onChange?(); return
+            }
+            if ["done", "idle", "end"].contains(s("state")) { subagents[s("session")] = nil }
             if s("state") == "end" {
                 remote[key] = nil
             } else {
@@ -143,6 +188,7 @@ final class Bridge {
                 var r = Remote(host: s("host"), session: s("session"), project: s("project"), state: s("state"),
                                tool: s("tool"), ctx: (obj["ctx"] as? Int) ?? prev?.ctx, updated: now)
                 r.workStart = busy(prev?.state) ? (prev?.workStart ?? now) : now
+                r.parent = s("parent").isEmpty ? (prev?.parent ?? "") : s("parent")
                 remote[key] = r
             }
             if s("state") != "waiting" { sessionMovedOn(s("session")) }

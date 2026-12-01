@@ -52,7 +52,9 @@ jq "$strip"'
   | add("Notification"; "permission_prompt"; "event waiting"; 5)
   | add("Stop"; null; "event done"; 5)
   | add("SessionEnd"; null; "event end"; 5)
-  | add("PermissionRequest"; "*"; "permission"; 600)' "$SETTINGS" > "$SETTINGS.tmp"
+  | add("PermissionRequest"; "*"; "permission"; 600)
+  | add("SubagentStart"; null; "event sub+"; 5)
+  | add("SubagentStop"; null; "event sub-"; 5)' "$SETTINGS" > "$SETTINGS.tmp"
 mv "$SETTINGS.tmp" "$SETTINGS"
 echo "Hooks installed in $SETTINGS (backup: $SETTINGS.tbc-backup)"
 

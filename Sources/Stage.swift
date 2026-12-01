@@ -16,6 +16,12 @@ struct Actor {
     var ctx: Int?
     var workStart: Double = 0
     var tool = ""
+    var subagents = 0
+    var parent = ""          // the session that started this one (a sub-chat)
+    var subChats = 0         // sessions this one started that are still around
+    var offline = false
+    /// Working on one turn for this long: a little clock shows (stuck? or just a big task).
+    var longRunning: Bool { state == "working" && workStart > 0 && Date().timeIntervalSince1970 - workStart > 20 * 60 }
     var pending: [Bridge.Request] = []
     var needsYou: Bool { !pending.isEmpty || state == "waiting" }
 }
@@ -41,7 +47,7 @@ extension StatusModel {
             if r.state != "working", now - r.updated > Self.idleHide { continue }
             out.append(Actor(key: r.session, host: r.host, project: r.project, state: r.state, updated: r.updated,
                              remote: r.host != Self.localHost, ctx: r.ctx,
-                             workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool))
+                             workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool, parent: r.parent))
         }
         for q in bridge.requests {
             if let i = out.firstIndex(where: { $0.key == q.session }) {
@@ -50,6 +56,14 @@ extension StatusModel {
                 out.append(Actor(key: q.session, host: q.host, project: q.project, state: "waiting", updated: q.created,
                                  remote: q.host != Self.localHost, pending: [q]))
             }
+        }
+        for i in out.indices where !out[i].remote && out[i].parent.isEmpty { out[i].parent = parentOf(out[i].key) }
+        let keys = Set(out.map(\.key))
+        for i in out.indices {
+            if !keys.contains(out[i].parent) { out[i].parent = "" }   // its parent isn't on the bar
+            out[i].subChats = out.filter { $0.parent == out[i].key }.count
+            out[i].subagents = bridge.subagents[out[i].key] ?? 0
+            out[i].offline = out[i].remote && bridge.offlineHosts.contains(Bridge.hostKey(out[i].host))
         }
         func rank(_ a: Actor) -> Int {
             if !a.pending.isEmpty { return 0 }
@@ -63,6 +77,33 @@ extension StatusModel {
         }
     }
 
+    /// Context tokens of a session: sent along by other Macs, read from the transcript here (cached 3 s).
+    func context(_ a: Actor) -> Int? {
+        if let c = a.ctx { return c }
+        guard !a.remote else { return nil }
+        let now = CACurrentMediaTime()
+        if let hit = ctxCache[a.key], now - hit.at < 3 { return hit.value }
+        let m = meta(a.key)
+        let v = m.first.flatMap { $0.isEmpty ? nil : reader.details(transcript: $0)?.contextTokens }
+        ctxCache[a.key] = (now, v)
+        return v
+    }
+
+    /// Parent session of a local sub-chat: first line of its transcript ("derived-from"), cached.
+    func parentOf(_ key: String) -> String {
+        if let p = parentCache[key] { return p }
+        var p = ""
+        if let path = meta(key).first, !path.isEmpty, let h = FileHandle(forReadingAtPath: path) {
+            let d = h.readData(ofLength: 4096); try? h.close()
+            if let line = String(data: d, encoding: .utf8)?.split(separator: "\n").first,
+               let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+               o["type"] as? String == "derived-from",
+               let id = (o["sessions"] as? [[String: Any]])?.first?["id"] as? String { p = id }
+            parentCache[key] = p   // only cache once the transcript exists
+        }
+        return p
+    }
+
     var anyoneNeedsYou: Bool { !bridge.requests.isEmpty || actors.contains { $0.needsYou } }
 }
 
@@ -74,7 +115,53 @@ enum StageRenderer {
     static let ink = NSColor(srgbRed: 0x2A / 255, green: 0x1B / 255, blue: 0x16 / 255, alpha: 1)
     static let badge = NSColor(srgbRed: 0xE2 / 255, green: 0x4B / 255, blue: 0x4A / 255, alpha: 1)
 
-    static func tint(_ a: Actor) -> CGColor { a.remote ? Renderer.remoteTint : Renderer.localTint }
+    static func tint(_ a: Actor) -> CGColor {
+        if a.offline { return CGColor(gray: 0.45, alpha: 1) }   // its Mac sleeps or is away
+        return a.remote ? Renderer.remoteTint : Renderer.localTint
+    }
+
+    /// Context window in use, 0...1 (200k window, or 1M once a session went past 200k).
+    static func contextFill(_ tokens: Int?) -> Double? {
+        guard let t = tokens, t > 0 else { return nil }
+        return min(1, Double(t) / Double(t > 200_000 ? 1_000_000 : 200_000))
+    }
+
+    /// The big Claude's subagents: tiny busy Claudes at its feet.
+    static func drawMinis(_ c: CGContext, _ a: Actor, x: CGFloat, y: CGFloat, t: Double) {
+        guard a.subagents > 0 else { return }
+        style(a)
+        for i in 0..<min(a.subagents, 4) {
+            Renderer.draw(c, bounds: CGRect(x: x + CGFloat(i) * 9, y: y, width: 10, height: 10),
+                          scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
+        }
+        unstyle()
+    }
+
+    /// Under a Claude: a thin bar for its context, tiny Claudes for its subagents, a clock if it runs long.
+    static func drawExtras(_ c: CGContext, _ a: Actor, body r: CGRect, ctx: Int?, t: Double) {
+        if let f = contextFill(ctx) {
+            let bar = CGRect(x: r.minX + 2, y: r.maxY + 2, width: r.width - 4, height: 2)
+            c.setFillColor(CGColor(gray: 1, alpha: 0.18)); c.fill(bar)
+            c.setFillColor(f > 0.8 ? NSColor.systemOrange.cgColor : CGColor(gray: 1, alpha: 0.75))
+            c.fill(CGRect(x: bar.minX, y: bar.minY, width: bar.width * f, height: bar.height))
+        }
+        if a.subagents > 0 {
+            style(a)
+            for i in 0..<min(a.subagents, 3) {
+                let s = CGRect(x: r.maxX - 4 + CGFloat(i) * 7, y: r.maxY - 8, width: 8, height: 8)
+                Renderer.draw(c, bounds: s, scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
+            }
+            unstyle()
+            if a.subagents > 3 {
+                NSAttributedString(string: "+\(a.subagents - 3)", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor(white: 1, alpha: 0.7)])
+                    .draw(at: NSPoint(x: r.maxX + 18, y: r.maxY - 10))
+            }
+        }
+        if a.longRunning, let clock = NSImage(systemSymbolName: "clock", accessibilityDescription: "läuft lange") {
+            clock.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))?
+                .draw(in: NSRect(x: r.minX - 2, y: r.minY - 6, width: 9, height: 9))
+        }
+    }
 
     /// Each chat gets its own hat colour (stable for the session), so you can tell them apart.
     static let hats: [CGColor] = [0x8BD17C, 0xF2C14E, 0xE86FA8, 0x9B8CE8, 0x4FC3B0, 0xF4F1EA].map {
@@ -98,10 +185,15 @@ enum StageRenderer {
 
     /// The queue: whoever needs you first, the rest in a fixed order so they don't jump around.
     static func queueOrder(_ acts: [Actor]) -> [Actor] {
-        acts.sorted {
-            if $0.needsYou != $1.needsYou { return $0.needsYou }
+        // Sub-chats line up right behind their parent; families with someone waiting come first.
+        let keys = Set(acts.map(\.key))
+        let tops = acts.filter { $0.parent.isEmpty || !keys.contains($0.parent) }
+        func needs(_ a: Actor) -> Bool { a.needsYou || acts.contains { $0.parent == a.key && $0.needsYou } }
+        let sortedTops = tops.sorted {
+            if needs($0) != needs($1) { return needs($0) }
             return ($0.host, $0.project, $0.key) < ($1.host, $1.project, $1.key)
         }
+        return sortedTops.flatMap { top in [top] + acts.filter { $0.parent == top.key }.sorted { $0.key < $1.key } }
     }
 
     static func statusScene(_ a: Actor, model: StatusModel, t: Double) -> Scene {
@@ -118,11 +210,11 @@ enum StageRenderer {
         default:
             parts.append("bereit")
         }
-        var ctx = a.ctx
-        if ctx == nil, !a.remote {
-            let m = model.meta(a.key)
-            if let path = m.first, !path.isEmpty { ctx = model.reader.details(transcript: path)?.contextTokens }
-        }
+        let ctx = model.context(a)
+        if a.subagents > 0 { parts.append(a.subagents == 1 ? "1 Subagent" : "\(a.subagents) Subagenten") }
+        if a.subChats > 0 { parts.append(a.subChats == 1 ? "1 Sub-Chat" : "\(a.subChats) Sub-Chats") }
+        if !a.parent.isEmpty { parts.append("Sub-Chat") }
+        if a.offline { parts.append("\(a.host) offline") }
         if let k = ctx, k > 0 { parts.append("Kontext \(k >= 1000 ? "\(k / 1000)k" : "\(k)")") }
         return Scene(mood: mood(a), t: t, title: title, subtitle: parts.joined(separator: " · "))
     }
@@ -161,7 +253,8 @@ enum StageRenderer {
 
     /// The queue, left to right from `x0` (right after the bubble or status text). Records where
     /// each Claude is, for taps.
-    static func drawQueue(_ c: CGContext, x0: CGFloat, maxW: CGFloat, height: CGFloat, others: [Actor], t: Double, hits: inout [(CGRect, String)]) {
+    static func drawQueue(_ c: CGContext, x0: CGFloat, maxW: CGFloat, height: CGFloat, others: [Actor], t: Double,
+                          ctx: (Actor) -> Int?, hits: inout [(CGRect, String)]) {
         guard !others.isEmpty else { return }
         let fit = max(1, Int(maxW / itemW))
         let shown = others.prefix(others.count > fit ? fit - 1 : fit)
@@ -169,12 +262,18 @@ enum StageRenderer {
         var x = x0
         for a in shown {
             // Wider than the body: the "?" and the arms reach out to the right and must not be clipped.
-            let r = CGRect(x: x, y: 7, width: itemW - 2, height: 18)
+            let child = !a.parent.isEmpty
+            if child {   // sub-chat: a thin line back to its parent, and drawn a bit smaller
+                c.setFillColor(CGColor(gray: 1, alpha: 0.3))
+                c.fill(CGRect(x: x - 8, y: 20, width: 10, height: 1))
+            }
+            let r = child ? CGRect(x: x + 3, y: 9, width: itemW - 8, height: 14) : CGRect(x: x, y: 5, width: itemW - 2, height: 18)
             style(a)
             let m = mood(a)
             // Small ones show what they do (hammer while working), so you see at a glance who is busy.
             Renderer.draw(c, bounds: r, scene: Scene(mood: m == .done ? .idle : m, t: t, title: "", subtitle: ""), compact: true)
             unstyle()
+            drawExtras(c, a, body: r, ctx: ctx(a), t: t)
             if !a.pending.isEmpty { drawBadge("\(a.pending.count)", at: CGPoint(x: r.maxX - 2, y: 6)) }
             else if a.needsYou { drawBadge("!", at: CGPoint(x: r.maxX - 2, y: 6)) }
             hits.append((CGRect(x: x, y: 0, width: itemW, height: height), a.key))

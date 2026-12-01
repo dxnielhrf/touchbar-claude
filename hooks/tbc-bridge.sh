@@ -59,8 +59,11 @@ if [ "$mode" = event ]; then
       | if . == null then null else ((.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)) end' 2>/dev/null)
     [ -n "$ctx" ] || ctx=null
   fi
-  body=$("$JQ" -nc --arg h "$host" --arg s "$sid" --arg p "$project" --arg st "$state" --arg t "$tool" --argjson c "$ctx" \
-    '{host:$h, session:$s, project:$p, state:$st, tool:$t, ctx:$c}')
+  # A sub-chat (started by another session) names its parent in the transcript's first line.
+  parent=""
+  [ -f "$transcript" ] && parent=$(head -n 1 "$transcript" | "$JQ" -r 'select(.type == "derived-from") | .sessions[0].id // empty' 2>/dev/null)
+  body=$("$JQ" -nc --arg h "$host" --arg s "$sid" --arg p "$project" --arg st "$state" --arg t "$tool" --argjson c "$ctx" --arg pa "$parent" \
+    '{host:$h, session:$s, project:$p, state:$st, tool:$t, ctx:$c, parent:$pa}')
   ( printf '%s' "$body" | curl -s --connect-timeout 1 -m 3 -H @"$dir/header" -H 'Content-Type: application/json' -H 'Expect:' \
       --data-binary @- "$TBC_URL/event" ) >/dev/null 2>&1 &
   exit 0

@@ -61,6 +61,8 @@ final class StatusModel {
     var selectedKey: String?
     /// When you tapped it: for a while your pick stays on stage even if another session asks for something.
     var selectedAt = 0.0
+    var ctxCache: [String: (at: Double, value: Int?)] = [:]
+    var parentCache: [String: String] = [:]
 
     func tick() {
         let now = CACurrentMediaTime()
@@ -69,6 +71,7 @@ final class StatusModel {
         sessions = Self.readSessions()
         // A local session that went on (answered in the Claude app) releases its request on the bar.
         for s in sessions where s.state != "waiting" { bridge.sessionMovedOn(s.id, at: s.updated) }
+        for s in sessions where s.state == "done" || s.state == "idle" { bridge.clearSubagents(s.id) }
         var m = computeMood()
         if let p = preview {
             if now < p.until { m = p.mood } else { preview = nil }
@@ -351,7 +354,7 @@ final class MascotView: NSView {
     /// Override with `defaults write com.touchbarclaude.app pageWidth -float <pt>`.
     static let fullWidth: CGFloat = {
         if let w = UserDefaults.standard.object(forKey: "pageWidth") as? Double, w >= 300 { return CGFloat(w) }
-        return smallTouchBar ? 752 : 837   // the whole bar up to the mic key and page switcher at the far right
+        return smallTouchBar ? 712 : 797   // the whole bar up to the mic key and page switcher at the far right
     }()
 
     /// 13-inch MacBook Pros with a Touch Bar (2016-2022).
@@ -415,7 +418,7 @@ final class MascotView: NSView {
             let r = NSRect(x: 0, y: 0, width: bounds.width - qw - (qw > 0 ? 12 : 0), height: bounds.height)
             let end = StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
             h.append((NSRect(x: 0, y: 0, width: end, height: bounds.height), focus.key))
-            StageRenderer.drawQueue(c, x0: end + 12, maxW: maxQ, height: bounds.height, others: others, t: t, hits: &h)
+            StageRenderer.drawQueue(c, x0: end + 12, maxW: maxQ, height: bounds.height, others: others, t: t, ctx: { [model] in model.context($0) }, hits: &h)
         } else {
             // Whoever you picked (or the busiest one): its project, what it does, for how long, context.
             let scene = StageRenderer.statusScene(focus, model: model, t: t)
@@ -426,8 +429,9 @@ final class MascotView: NSView {
             StageRenderer.style(focus)
             Renderer.draw(c, bounds: r, scene: scene, compact: false)
             StageRenderer.unstyle()
+            StageRenderer.drawMinis(c, focus, x: 48, y: 19, t: t)
             h.append((r, focus.key))
-            StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, hits: &h)
+            StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, ctx: { [model] in model.context($0) }, hits: &h)
         }
         hits = h
     }
@@ -441,6 +445,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     let mainId = NSTouchBarItem.Identifier("com.touchbarclaude.main")
     let navId = NSTouchBarItem.Identifier("com.touchbarclaude.nav")
     let micId = NSTouchBarItem.Identifier("com.touchbarclaude.mic")
+    let newId = NSTouchBarItem.Identifier("com.touchbarclaude.new")
+    lazy var newButton: NSButton = {
+        let b = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Neue Session") ?? NSImage(),
+                         target: self, action: #selector(newSession))
+        b.widthAnchor.constraint(equalToConstant: 36).isActive = true
+        return b
+    }()
     let micButton = NSButton(image: Dictation.micImage(on: false) ?? NSImage(), target: nil, action: nil)
     private var dictating = false
     private var dictationGen = 0
@@ -533,7 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
         bar = NSTouchBar()
         bar.delegate = self
-        bar.defaultItemIdentifiers = [mainId, navId, micId]   // mic at the far right
+        bar.defaultItemIdentifiers = [mainId, newId, navId, micId]   // mic at the far right
 
         let tray = NSCustomTouchBarItem(identifier: trayId)
         tray.view = trayView
@@ -643,6 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     private var ringUpdated = 0.0
+    private var lastSoundCheck = 0.0
     private var ringValue: Int?
 
     /// The stats key is a ring that fills with the 5-hour limit (like the Claude Usage app); tap it for details.
@@ -716,6 +728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         model.tick()
         checkTyping()
         let now = CACurrentMediaTime()
+        if now - lastSoundCheck > 0.5 { lastSoundCheck = now; checkSounds() }
         if now - ringUpdated > 20 { ringUpdated = now; updateUsageRing() }
         checkScreenshot()
         if !approvalView.isHidden {
@@ -747,7 +760,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         approvalView.onDecide = { [weak self] q, allow in
             guard let self else { return }
             self.model.bridge.decide(q, allow: allow)
-            if let next = self.model.actors.first(where: { $0.key == q.session })?.pending.first {
+            // Next open request: same session first, then whoever has been waiting longest.
+            let acts = self.model.actors
+            if let a = acts.first(where: { $0.key == q.session && !$0.pending.isEmpty }) ?? acts.first(where: { !$0.pending.isEmpty }),
+               let next = a.pending.first {
+                self.model.selectedKey = a.key
+                self.approvalView.actor = a
                 self.approvalView.request = next
             } else {
                 self.closeApproval()
@@ -880,6 +898,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         if on { DispatchQueue.main.asyncAfter(deadline: .now() + 900) { [weak self] in if self?.dictationGen == gen { self?.setDictating(false) } } }   // safety net
     }
 
+    /// "+": a new Claude Code session in the Claude app (it asks which folder).
+    @objc private func newSession() {
+        if let url = URL(string: "claude://code/new") { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: Sounds
+
+    /// A short system sound when a session finishes or starts waiting for you (menu bar: "Töne").
+    var soundsOn: Bool {
+        get { UserDefaults.standard.object(forKey: "sounds") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "sounds") }
+    }
+    private var lastStates: [String: (needs: Bool, state: String)] = [:]
+    private var lastSound = 0.0
+
+    private func checkSounds() {
+        var now: [String: (needs: Bool, state: String)] = [:]
+        var finished = false, needs = false
+        for a in model.actors {
+            now[a.key] = (a.needsYou, a.state)
+            guard let before = lastStates[a.key] else { continue }   // new on the bar: no sound
+            if a.needsYou && !before.needs { needs = true }
+            if a.state == "done" && before.state != "done" { finished = true }
+        }
+        lastStates = now
+        let t = CACurrentMediaTime()
+        guard soundsOn, needs || finished, t - lastSound > 2 else { return }
+        lastSound = t
+        NSSound(named: needs ? "Tink" : "Glass")?.play()
+    }
+
+    @objc private func toggleSounds(_ sender: NSMenuItem) {
+        soundsOn.toggle()
+        sender.state = soundsOn ? .on : .off
+    }
+
     private func openClaude() {
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: CommandCatalog.desktopBundleId).first {
             app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
@@ -970,6 +1024,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         switch id {
         case mainId: item.view = pageHost
         case navId: item.view = nav
+        case newId: item.view = newButton
         case micId:
             micButton.target = self
             micButton.action = #selector(toggleDictation)
@@ -1003,6 +1058,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         let run = menu.addItem(withTitle: "Run slash commands right away", action: #selector(toggleRun(_:)), keyEquivalent: "")
         run.target = self
         run.state = runCommands ? .on : .off
+        let snd = menu.addItem(withTitle: "Töne bei fertig / Freigabe", action: #selector(toggleSounds(_:)), keyEquivalent: "")
+        snd.target = self
+        snd.state = soundsOn ? .on : .off
         let only = menu.addItem(withTitle: "Only while Claude is running", action: #selector(toggleOnlyWithClaude(_:)), keyEquivalent: "")
         only.target = self
         only.state = onlyWithClaude ? .on : .off

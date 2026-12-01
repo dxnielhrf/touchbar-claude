@@ -78,6 +78,11 @@ bridge = '"$HOME/.claude/claudebar/tbc-bridge.sh" permission'
 groups = [g for g in s.setdefault("hooks", {}).get("PermissionRequest", []) if not any("tbc-bridge" in h.get("command", "") for h in g.get("hooks", []))]
 groups.append({"matcher": "*", "hooks": [{"type": "command", "command": bridge, "timeout": 600}]})
 s["hooks"]["PermissionRequest"] = groups
+# Subagents starting and stopping (shown as tiny Claudes next to their session).
+for ev, arg in (("SubagentStart", "sub+"), ("SubagentStop", "sub-")):
+    g = [x for x in s["hooks"].get(ev, []) if not any("tbc-bridge" in h.get("command", "") for h in x.get("hooks", []))]
+    g.append({"hooks": [{"type": "command", "command": '"$HOME/.claude/claudebar/tbc-bridge.sh" event ' + arg, "timeout": 5}]})
+    s["hooks"][ev] = g
 hooks = s.setdefault("hooks", {})
 for ev, matcher, st in wanted:
     groups = [g for g in hooks.get(ev, []) if not any("claudebar-hook" in h.get("command", "") for h in g.get("hooks", []))]
