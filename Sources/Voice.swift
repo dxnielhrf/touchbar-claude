@@ -64,6 +64,15 @@ enum ComposerFocus {
         return CGRect(origin: p, size: s)
     }
 
+    /// Claude's usage pop-up next to the input, e.g. "Nutzung: 12 % des 5-Stunden-Limits, Wird um 19:10 zurückgesetzt".
+    static var lastUsage: String?
+
+    /// Is Claude dictating right now? (its mic says "Diktat stoppen" / "Stop dictation" while it is)
+    static func isDictating(_ mic: AXUIElement) -> Bool {
+        let t = text(mic).lowercased()
+        return t.contains("stopp") || t.contains("stop")
+    }
+
     static func text(_ e: AXUIElement) -> String {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, "AXIdentifier"]
             .compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }.joined(separator: " | ")
@@ -71,7 +80,7 @@ enum ComposerFocus {
 
     /// Claude's own microphone button next to the chat input. Pressing it (rather than ⌘D) starts
     /// dictation the same way a click does, so it keeps going when you switch to another app.
-    static func micButton(pid: pid_t) -> AXUIElement? {
+    static func micButton(pid: pid_t, quiet: Bool = false) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         guard let win = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute) else { return nil }
@@ -82,22 +91,33 @@ enum ComposerFocus {
         while !queue.isEmpty, seen < 5000 {
             let (e, depth) = queue.removeFirst(); seen += 1
             let role = attr(e, kAXRoleAttribute) as? String ?? ""
-            if role == kAXButtonRole { buttons.append((e, text(e), frame(e))) }
+            // Electron draws some icon buttons as groups/images that still take a press: collect anything small.
+            if role != kAXTextAreaRole, role != kAXStaticTextRole, role != kAXWindowRole {
+                let fr = frame(e)
+                if fr.width > 4, fr.width < 60, fr.height > 4, fr.height < 60 {
+                    buttons.append((e, "\(role) " + text(e), fr))
+                }
+            }
             if role == kAXTextAreaRole, frame(e).width > 150, field == nil || frame(e).maxY > field!.maxY { field = frame(e) }
             if depth < 40, let kids = attr(e, kAXChildrenAttribute) as? [AXUIElement] { queue += kids.map { ($0, depth + 1) } }
         }
         // Only the input's own toolbar counts: other buttons in the window (chat messages, reply buttons)
         // can contain the same words, and pressing one of those would do something else entirely.
-        guard let f = field else { note("no input field"); return nil }
-        let box = f.insetBy(dx: -40, dy: -70)
+        guard let f = field else { if !quiet { note("no input field") }; return nil }
+        let box = f.insetBy(dx: -60, dy: -110)
         let near = buttons.filter { box.intersects($0.2) && $0.2.width < 60 && $0.2.height < 60 }
-        note("buttons at input: " + near.map { "[\($0.1)]" }.joined(separator: " "))
-        let words = ["dictat", "diktat", "voice", "mikrofon", "microphone"]
+        if !quiet { note("input at \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)); near: " + near.map { "[\($0.1) @\(Int($0.2.minX)),\(Int($0.2.minY))]" }.joined(separator: " ")) }
+        // Claude's mic is a checkbox: "Zum Aufnehmen gedrückt halten" / "Diktat stoppen" (German UI).
+        let words = ["aufnehmen", "diktat", "dictat", "record", "voice", "mikrofon", "microphone"]
         let pick = near.first { b in
             let t = b.1.lowercased()
-            return words.contains { t.contains($0) } && t.count < 40
+            return t.hasPrefix("axcheckbox") && words.contains { t.contains($0) }
+        } ?? near.first { b in
+            let t = b.1.lowercased()
+            return t.hasPrefix("axbutton") && words.contains { t.contains($0) } && t.count < 50
         }
-        if let p = pick { note("mic button: [\(p.1)]") }
+        lastUsage = buttons.first { $0.1.contains("Limit") || $0.1.lowercased().contains("usage") }?.1
+        if let p = pick, !quiet { note("mic: [\(p.1)]") }
         return pick?.0
     }
 

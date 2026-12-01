@@ -742,7 +742,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
                     let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
                     if let mic = ComposerFocus.micButton(pid: pid) {
                         // Same as clicking Claude's mic: keeps dictating when you switch apps.
+                        let was = ComposerFocus.isDictating(mic)
                         AXUIElementPerformAction(mic, kAXPressAction as CFString)
+                        self?.setDictating(!was)
+                        if !was { self?.watchDictation(pid: pid) }
+                        return
                     } else {
                         // Fallback: ⌘D, which only reaches the chat while its input has the cursor.
                         if !(self?.dictating ?? false) { ComposerFocus.focus(pid: pid) }
@@ -758,6 +762,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         attempt(0)
     }
 
+    /// Follows Claude's own mic: the key turns red while it records and back when it stops,
+    /// whoever started or stopped it (the bar, a click in the app, or Claude itself).
+    private var dictationTimer: Timer?
+    private func watchDictation(pid: pid_t) {
+        dictationTimer?.invalidate()
+        var misses = 0, ticks = 0
+        dictationTimer = Timer(timeInterval: 1, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            ticks += 1
+            guard ticks > 1 else { return }   // give Claude a moment to switch its mic on
+            if let mic = ComposerFocus.micButton(pid: pid, quiet: true) {
+                misses = 0
+                if !ComposerFocus.isDictating(mic) { self.setDictating(false) }
+            } else {
+                misses += 1
+                if misses > 5 { self.setDictating(false) }
+            }
+            if !self.dictating { t.invalidate() }
+        }
+        RunLoop.main.add(dictationTimer!, forMode: .common)
+    }
+
     private func setDictating(_ on: Bool) {
         dictating = on
         micButton.image = Dictation.micImage(on: on)
@@ -765,7 +791,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         dictationGen += 1
         let gen = dictationGen
         // We can't see when Claude stops listening by itself: reset the key after 2 minutes.
-        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in if self?.dictationGen == gen { self?.setDictating(false) } } }
+        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 900) { [weak self] in if self?.dictationGen == gen { self?.setDictating(false) } } }   // safety net
     }
 
     private func openClaude() {
