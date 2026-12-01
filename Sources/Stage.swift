@@ -206,12 +206,21 @@ enum StageRenderer {
     }
     static func unstyle() { Renderer.tint = Renderer.localTint; Renderer.hat = nil }
 
-    /// Who stands big: the one you just tapped (for 20 s), else whoever needs you, else your last pick,
-    /// else the most recently active.
+    /// A question shows its bubble for 30 s after it was asked (or after you tap its Claude); then only
+    /// the hopping blue "?" stays, so an unanswered question doesn't fill the bar for good.
+    static let askBubbleFor: Double = 30
+    static func askFresh(_ a: Actor, selected: String?, selectedAt: Double) -> Bool {
+        a.asking && (Date().timeIntervalSince1970 - a.updated < askBubbleFor
+                     || (a.key == selected && CACurrentMediaTime() - selectedAt < askBubbleFor))
+    }
+
+    /// Who stands big: the one you just tapped (for 20 s), else whoever needs you, else a fresh question,
+    /// else your last pick, else the most recently active.
     static func focus(_ acts: [Actor], selected: String?, selectedAt: Double) -> Actor? {
         let picked = acts.first { $0.key == selected }
         if let p = picked, CACurrentMediaTime() - selectedAt < 20 { return p }
-        return acts.first { $0.needsYou } ?? acts.first { $0.asking } ?? picked ?? acts.first
+        return acts.first { $0.needsYou } ?? acts.first { askFresh($0, selected: selected, selectedAt: selectedAt) }
+            ?? picked ?? acts.first { $0.state == "working" } ?? acts.first   // a quiet question steps back into the row
     }
 
     /// The queue: whoever needs you first, the rest in a fixed order so they don't jump around.
@@ -233,7 +242,7 @@ enum StageRenderer {
         if a.remote { title += " · \(a.host)" }
         var parts: [String] = []
         if a.asking {
-            return Scene(mood: .idle, t: t, title: title, subtitle: "hat eine Rückfrage an dich · tippen öffnet Claude")
+            return Scene(mood: .waiting, t: t, title: title, subtitle: "wartet auf deine Antwort")
         }
         switch a.state == "done" ? .done : mood(a) {
         case .working:

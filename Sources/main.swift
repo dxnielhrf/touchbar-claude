@@ -416,7 +416,7 @@ final class MascotView: NSView {
             return
         }
         let others = StageRenderer.queueOrder(acts.filter { $0.key != focus.key })
-        if focus.needsYou || focus.asking {
+        if focus.needsYou || StageRenderer.askFresh(focus, selected: model.selectedKey, selectedAt: model.selectedAt) {
             let qw = StageRenderer.queueWidth(others, maxW: maxQ, offset: model.queueOffset)
             let r = NSRect(x: 0, y: 0, width: bounds.width - qw - (qw > 0 ? 12 : 0), height: bounds.height)
             let end = StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
@@ -820,6 +820,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             return
         }
         let onStage = StageRenderer.focus(model.actors, selected: model.selectedKey, selectedAt: model.selectedAt)?.key == a.key
+        if a.asking, !StageRenderer.askFresh(a, selected: model.selectedKey, selectedAt: model.selectedAt) {
+            model.selectedKey = a.key      // a quiet question: tap shows its bubble again, next tap opens Claude
+            model.selectedAt = CACurrentMediaTime()
+            return
+        }
         if !onStage {
             model.selectedKey = a.key      // tapped in the queue: it takes the stage
             model.selectedAt = CACurrentMediaTime()
