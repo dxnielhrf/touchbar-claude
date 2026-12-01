@@ -372,6 +372,8 @@ enum Renderer {
     static var tint: CGColor = C.clay
     static let localTint = C.clay
     static let remoteTint = rgb(0x6FB7E8)
+    /// Hat colour of the session being drawn (nil: no hat, like the original single mascot).
+    static var hat: CGColor?
 
     /// Draws the scene into `bounds` of a flipped view.
     static func draw(_ c: CGContext, bounds: CGRect, scene: Scene, compact: Bool) {
@@ -486,6 +488,11 @@ enum Renderer {
         }
         c.fill(G.body)
         drawEyes(c, p)
+        if let hat {   // a little cap on the head, moves with the body
+            c.setFillColor(hat)
+            c.fill(CGRect(x: 28, y: -13, width: 51, height: 13))
+            c.fill(CGRect(x: 20, y: -4, width: 67, height: 4))
+        }
         bodyProp?(c)
         if let prop {
             c.saveGState(); applyArm(c, p.rArm, pivot: G.rPivot); prop(c); c.restoreGState()
@@ -768,7 +775,7 @@ enum Renderer {
         title.draw(at: NSPoint(x: x, y: y))
         // While working, the subtitle sits after a fixed column (wide enough for the longest
         // spinner verb plus "..."), so it doesn't jump as the words and dots change.
-        let titleCol = sc.mood == .working ? workingTitleWidth : title.size().width
+        let titleCol = sc.mood == .working ? max(workingTitleWidth, title.size().width) : title.size().width   // project names can be longer than the verbs
         let subX = x + titleCol + 10
         sub.draw(with: NSRect(x: subX, y: y + (th - sub.size().height) / 2 + 0.5, width: max(0, maxX - subX), height: sub.size().height),
                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

@@ -59,6 +59,8 @@ final class StatusModel {
     let bridge = Bridge()
     /// The session you tapped in the queue: it takes the stage while it still needs you.
     var selectedKey: String?
+    /// When you tapped it: for a while your pick stays on stage even if another session asks for something.
+    var selectedAt = 0.0
 
     func tick() {
         let now = CACurrentMediaTime()
@@ -126,7 +128,7 @@ final class StatusModel {
 
     // MARK: Details (shown when you tap the mascot)
 
-    private let reader = TranscriptReader()
+    let reader = TranscriptReader()
     private var detailCache: (at: Double, sid: String?, details: SessionDetails?, limits: Limits?)?
 
     /// The session the bar is currently about: the one driving the mood, else the most recent.
@@ -180,6 +182,13 @@ final class StatusModel {
     }
 
     /// The GUI app hosting a session: walk up from its first ancestor still alive, else its bundle id.
+    /// Brings the app running this session forward (the Claude app if it can't be told).
+    func activate(session key: String) -> Bool {
+        guard let app = Self.hostApp(meta(key)) else { return false }
+        app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        return true
+    }
+
     private static func hostApp(_ lines: [String]) -> NSRunningApplication? {
         let pids = (lines.count > 3 ? lines[3] : "").split(separator: " ").compactMap { pid_t($0) }
         if let live = pids.first(where: { kill($0, 0) == 0 }), let app = guiApp(above: live) { return app }
@@ -392,24 +401,31 @@ final class MascotView: NSView {
         let acts = model.actors
         let t = CACurrentMediaTime() - model.animStart
         var h: [(CGRect, String)] = []
-        let needy = acts.filter { $0.needsYou }
         // The queue follows right after the bubble / status text, so it stays near what you look at.
         let maxQ = bounds.width * 0.45
-        if let focus = needy.first(where: { $0.key == model.selectedKey }) ?? needy.first {
-            let others = acts.filter { $0.key != focus.key }
+        guard let focus = StageRenderer.focus(acts, selected: model.selectedKey, selectedAt: model.selectedAt) else {
+            Renderer.draw(c, bounds: bounds, scene: model.scene(), compact: false)
+            hits = [(bounds, "")]
+            return
+        }
+        let others = StageRenderer.queueOrder(acts.filter { $0.key != focus.key })
+        if focus.needsYou {
             let qw = StageRenderer.queueWidth(others.count, maxW: maxQ)
             let r = NSRect(x: 0, y: 0, width: bounds.width - qw - (qw > 0 ? 12 : 0), height: bounds.height)
             let end = StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
             h.append((NSRect(x: 0, y: 0, width: end, height: bounds.height), focus.key))
             StageRenderer.drawQueue(c, x0: end + 12, maxW: maxQ, height: bounds.height, others: others, t: t, hits: &h)
         } else {
-            let others = Array(acts.dropFirst())
-            let textEnd: CGFloat = others.isEmpty ? bounds.width : min(bounds.width - StageRenderer.queueWidth(others.count, maxW: maxQ) - 12, 430)
+            // Whoever you picked (or the busiest one): its project, what it does, for how long, context.
+            let scene = StageRenderer.statusScene(focus, model: model, t: t)
+            let textW = StageRenderer.statusWidth(scene) + 90
+            let textEnd: CGFloat = others.isEmpty ? bounds.width
+                : min(bounds.width - StageRenderer.queueWidth(others.count, maxW: maxQ) - 12, max(textW, 200))
             let r = NSRect(x: 0, y: 0, width: textEnd, height: bounds.height)
-            if let first = acts.first { Renderer.tint = StageRenderer.tint(first) }
-            Renderer.draw(c, bounds: r, scene: model.scene(), compact: false)
-            Renderer.tint = Renderer.localTint
-            h.append((r, ""))
+            StageRenderer.style(focus)
+            Renderer.draw(c, bounds: r, scene: scene, compact: false)
+            StageRenderer.unstyle()
+            h.append((r, focus.key))
             StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, hits: &h)
         }
         hits = h
@@ -686,18 +702,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             model.activateFocusApp()
             return
         }
-        if !a.pending.isEmpty {
-            model.selectedKey = a.key
+        let onStage = StageRenderer.focus(model.actors, selected: model.selectedKey, selectedAt: model.selectedAt)?.key == a.key
+        if !onStage {
+            model.selectedKey = a.key      // tapped in the queue: it takes the stage
+            model.selectedAt = CACurrentMediaTime()
+        } else if !a.pending.isEmpty {
             approvalView.actor = a
             approvalView.request = a.pending.first
             approvalView.isHidden = false
             fullView.isHidden = true
-        } else if a.needsYou, model.selectedKey != a.key, fullView.hits.last?.1 != a.key {
-            model.selectedKey = a.key      // tapped in the queue: bring it on stage first
-        } else if a.remote {
+        } else if a.remote || !model.activate(session: a.key) {
             openClaude()                   // Remote Control sessions are answered in this Mac's Claude app
-        } else {
-            model.activateFocusApp()
         }
     }
 

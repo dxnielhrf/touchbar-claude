@@ -11,6 +11,7 @@ final class Bridge {
         var host: String, session: String, project: String, state: String, tool: String
         var ctx: Int?
         var updated: Double
+        var workStart: Double = 0     // when this turn started working (for "working for 3m")
     }
 
     final class Request {
@@ -136,8 +137,13 @@ final class Bridge {
             if s("state") == "end" {
                 remote[key] = nil
             } else {
-                remote[key] = Remote(host: s("host"), session: s("session"), project: s("project"), state: s("state"),
-                                     tool: s("tool"), ctx: obj["ctx"] as? Int, updated: Date().timeIntervalSince1970)
+                let now = Date().timeIntervalSince1970
+                let prev = remote[key]
+                let busy = { (st: String?) in st == "working" || st == "waiting" }
+                var r = Remote(host: s("host"), session: s("session"), project: s("project"), state: s("state"),
+                               tool: s("tool"), ctx: (obj["ctx"] as? Int) ?? prev?.ctx, updated: now)
+                r.workStart = busy(prev?.state) ? (prev?.workStart ?? now) : now
+                remote[key] = r
             }
             if s("state") != "waiting" { sessionMovedOn(s("session")) }
             respond(c, 200, "ok")

@@ -14,6 +14,8 @@ struct Actor {
     var updated: Double
     var remote: Bool
     var ctx: Int?
+    var workStart: Double = 0
+    var tool = ""
     var pending: [Bridge.Request] = []
     var needsYou: Bool { !pending.isEmpty || state == "waiting" }
 }
@@ -29,12 +31,14 @@ extension StatusModel {
             if s.state == "working", now - s.updated > Self.staleWorking { return nil }
             let m = meta(s.id)
             let project = m.count > 4 && !m[4].isEmpty ? m[4] : (m.count > 1 ? (m[1] as NSString).lastPathComponent : "Claude")
-            return Actor(key: s.id, host: Self.localHost, project: project, state: s.state, updated: s.updated, remote: false)
+            return Actor(key: s.id, host: Self.localHost, project: project, state: s.state, updated: s.updated, remote: false,
+                         workStart: s.state == "done" ? s.since : s.workStart, tool: s.tool)
         }
         for r in bridge.remote.values {
             if r.state == "working", now - r.updated > Self.staleWorking { continue }
             out.append(Actor(key: r.session, host: r.host, project: r.project, state: r.state, updated: r.updated,
-                             remote: r.host != Self.localHost, ctx: r.ctx))
+                             remote: r.host != Self.localHost, ctx: r.ctx,
+                             workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool))
         }
         for q in bridge.requests {
             if let i = out.firstIndex(where: { $0.key == q.session }) {
@@ -69,6 +73,62 @@ enum StageRenderer {
 
     static func tint(_ a: Actor) -> CGColor { a.remote ? Renderer.remoteTint : Renderer.localTint }
 
+    /// Each chat gets its own hat colour (stable for the session), so you can tell them apart.
+    static let hats: [CGColor] = [0x8BD17C, 0xF2C14E, 0xE86FA8, 0x9B8CE8, 0x4FC3B0, 0xF4F1EA].map {
+        CGColor(srgbRed: CGFloat(($0 >> 16) & 0xFF) / 255, green: CGFloat(($0 >> 8) & 0xFF) / 255, blue: CGFloat($0 & 0xFF) / 255, alpha: 1)
+    }
+    static func hat(_ a: Actor) -> CGColor {
+        var h: UInt32 = 5381
+        for b in a.key.utf8 { h = (h &* 33) &+ UInt32(b) }   // djb2: same colour on every launch
+        return hats[Int(h % UInt32(hats.count))]
+    }
+    static func style(_ a: Actor) { Renderer.tint = tint(a); Renderer.hat = hat(a) }
+    static func unstyle() { Renderer.tint = Renderer.localTint; Renderer.hat = nil }
+
+    /// Who stands big: the one you just tapped (for 20 s), else whoever needs you, else your last pick,
+    /// else the most recently active.
+    static func focus(_ acts: [Actor], selected: String?, selectedAt: Double) -> Actor? {
+        let picked = acts.first { $0.key == selected }
+        if let p = picked, CACurrentMediaTime() - selectedAt < 20 { return p }
+        return acts.first { $0.needsYou } ?? picked ?? acts.first
+    }
+
+    /// The queue: whoever needs you first, the rest in a fixed order so they don't jump around.
+    static func queueOrder(_ acts: [Actor]) -> [Actor] {
+        acts.sorted {
+            if $0.needsYou != $1.needsYou { return $0.needsYou }
+            return ($0.host, $0.project, $0.key) < ($1.host, $1.project, $1.key)
+        }
+    }
+
+    static func statusScene(_ a: Actor, model: StatusModel, t: Double) -> Scene {
+        let now = Date().timeIntervalSince1970
+        var title = a.project
+        if a.remote { title += " · \(a.host)" }
+        var parts: [String] = []
+        switch mood(a) {
+        case .working:
+            parts.append(StatusModel.label(for: a.tool))
+            if a.workStart > 0 { parts.append(StatusModel.duration(now - a.workStart)) }
+        case .done:
+            parts.append(a.workStart > 0 ? "fertig vor \(StatusModel.duration(now - a.workStart))" : "fertig")
+        default:
+            parts.append("bereit")
+        }
+        var ctx = a.ctx
+        if ctx == nil, !a.remote {
+            let m = model.meta(a.key)
+            if let path = m.first, !path.isEmpty { ctx = model.reader.details(transcript: path)?.contextTokens }
+        }
+        if let k = ctx, k > 0 { parts.append("Kontext \(k >= 1000 ? "\(k / 1000)k" : "\(k)")") }
+        return Scene(mood: mood(a), t: t, title: title, subtitle: parts.joined(separator: " · "))
+    }
+
+    static func statusWidth(_ s: Scene) -> CGFloat {
+        NSAttributedString(string: s.title, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold)]).size().width
+            + NSAttributedString(string: s.subtitle, attributes: [.font: NSFont.systemFont(ofSize: 12)]).size().width + 20
+    }
+
     static func mood(_ a: Actor) -> Mood {
         if a.needsYou { return .waiting }
         switch a.state { case "working": return .working; case "done": return .done; default: return .idle }
@@ -102,10 +162,13 @@ enum StageRenderer {
         for a in shown {
             // Wider than the body: the "?" and the arms reach out to the right and must not be clipped.
             let r = CGRect(x: x, y: 7, width: itemW - 2, height: 18)
-            Renderer.tint = tint(a)
-            Renderer.draw(c, bounds: r, scene: Scene(mood: mood(a) == .waiting ? .waiting : .idle, t: t, title: "", subtitle: ""), compact: true)
-            Renderer.tint = Renderer.localTint
+            style(a)
+            let m = mood(a)
+            // Small ones show what they do (hammer while working), so you see at a glance who is busy.
+            Renderer.draw(c, bounds: r, scene: Scene(mood: m == .done ? .idle : m, t: t, title: "", subtitle: ""), compact: true)
+            unstyle()
             if !a.pending.isEmpty { drawBadge("\(a.pending.count)", at: CGPoint(x: r.maxX - 2, y: 6)) }
+            else if a.needsYou { drawBadge("!", at: CGPoint(x: r.maxX - 2, y: 6)) }
             hits.append((CGRect(x: x, y: 0, width: itemW, height: height), a.key))
             x += itemW
         }
@@ -130,10 +193,10 @@ enum StageRenderer {
     /// Big Claude + speech bubble (as wide as its text, at most `bounds`) for the session that needs you.
     /// Returns where the bubble ends.
     static func drawFocus(_ c: CGContext, bounds: CGRect, focus a: Actor, text: String, t: Double) -> CGFloat {
-        Renderer.tint = tint(a)
+        style(a)
         Renderer.draw(c, bounds: CGRect(x: bounds.minX, y: 0, width: 46, height: bounds.height),
                       scene: Scene(mood: .waiting, t: t, title: "", subtitle: ""), compact: true)
-        Renderer.tint = Renderer.localTint
+        unstyle()
         let w = min(bubbleWidth(text), bounds.width - 50)
         drawBubble(bounds: NSRect(x: bounds.minX + 50, y: 4, width: w, height: 22), text: text, mono: false)
         return bounds.minX + 50 + w
@@ -220,9 +283,10 @@ final class ApprovalView: NSView {
         guard let c = NSGraphicsContext.current?.cgContext, let q = request else { return }
         let t = CACurrentMediaTime() - shownAt
         Renderer.tint = (actor?.remote ?? (q.host != StatusModel.localHost)) ? Renderer.remoteTint : Renderer.localTint
+        Renderer.hat = actor.map(StageRenderer.hat)
         Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height),
                       scene: Scene(mood: .waiting, t: t, title: "", subtitle: ""), compact: true)
-        Renderer.tint = Renderer.localTint
+        StageRenderer.unstyle()
         let r = textRect
         // Two lines: who asks (small), then exactly what (monospaced). A bubble wouldn't fit both.
         let head = q.host == StatusModel.localHost ? "\(q.project) · \(q.tool)" : "\(q.project) · \(q.host) · \(q.tool)"
