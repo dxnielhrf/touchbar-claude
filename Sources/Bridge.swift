@@ -193,7 +193,7 @@ final class Bridge {
             }
             // Only a finished turn releases a request: tool calls of subagents or parallel tools
             // of the same session would otherwise drop it. (Answered in the app: the hook hangs up.)
-            if ["done", "idle", "end"].contains(s("state")) { sessionMovedOn(s("session")) }
+            if ["done", "idle", "end", "asking"].contains(s("state")) { sessionMovedOn(s("session")) }
             respond(c, 200, "ok")
             onChange?()
         case "/permission":

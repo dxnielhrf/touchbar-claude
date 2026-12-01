@@ -24,6 +24,8 @@ struct Actor {
     var longRunning: Bool { state == "working" && workStart > 0 && Date().timeIntervalSince1970 - workStart > 20 * 60 }
     var pending: [Bridge.Request] = []
     var needsYou: Bool { !pending.isEmpty || state == "waiting" }
+    /// Claude asked you something in the chat and waits for your answer there (not a permission).
+    var asking: Bool { state == "asking" && pending.isEmpty }
 }
 
 extension StatusModel {
@@ -36,15 +38,16 @@ extension StatusModel {
         let now = Date().timeIntervalSince1970
         var out: [Actor] = sessions.compactMap { s in
             if s.state == "working", now - s.updated > Self.staleWorking { return nil }
-            if s.state != "working", s.state != "waiting", now - s.updated > Self.idleHide { return nil }   // finished and left alone
+            if !["working", "waiting", "asking"].contains(s.state), now - s.updated > Self.idleHide { return nil }   // finished and left alone
             let m = meta(s.id)
-            let project = m.count > 4 && !m[4].isEmpty ? m[4] : (m.count > 1 ? (m[1] as NSString).lastPathComponent : "Claude")
+            let folder = m.count > 4 && !m[4].isEmpty ? m[4] : (m.count > 1 ? (m[1] as NSString).lastPathComponent : "Claude")
+            let project = m.first.flatMap { titleOf(transcript: $0) } ?? folder
             return Actor(key: s.id, host: Self.localHost, project: project, state: s.state, updated: s.updated, remote: false,
                          workStart: s.state == "done" ? s.since : s.workStart, tool: s.tool)
         }
         for r in bridge.remote.values {
             if r.state == "working", now - r.updated > Self.staleWorking { continue }
-            if r.state != "working", r.state != "waiting", now - r.updated > Self.idleHide { continue }
+            if !["working", "waiting", "asking"].contains(r.state), now - r.updated > Self.idleHide { continue }
             out.append(Actor(key: r.session, host: r.host, project: r.project, state: r.state, updated: r.updated,
                              remote: r.host != Self.localHost, ctx: r.ctx,
                              workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool, parent: r.parent))
@@ -67,7 +70,7 @@ extension StatusModel {
         }
         func rank(_ a: Actor) -> Int {
             if !a.pending.isEmpty { return 0 }
-            switch a.state { case "waiting": return 1; case "working": return 2; case "done": return 3; default: return 4 }
+            switch a.state { case "waiting": return 1; case "asking": return 2; case "working": return 3; case "done": return 4; default: return 5 }
         }
         return out.sorted {
             let (r0, r1) = (rank($0), rank($1))
@@ -87,6 +90,27 @@ extension StatusModel {
         let v = m.first.flatMap { $0.isEmpty ? nil : reader.details(transcript: $0)?.contextTokens }
         ctxCache[a.key] = (now, v)
         return v
+    }
+
+    /// The chat's title as the Claude app shows it (last "custom-title" record), cached by file size.
+    func titleOf(transcript path: String) -> String? {
+        guard !path.isEmpty, let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? UInt64 else { return nil }
+        if let c = titleCache[path], c.size == size { return c.title }
+        var title = titleCache[path]?.title
+        if let h = FileHandle(forReadingAtPath: path) {
+            // Titles are written near the start and again when renamed: look at both ends.
+            var chunks = [h.readData(ofLength: 65_536)]
+            if size > 65_536 { try? h.seek(toOffset: size > 400_000 ? size - 400_000 : 65_536); chunks.append(h.readDataToEndOfFile()) }
+            try? h.close()
+            for d in chunks {
+                for line in (String(data: d, encoding: .utf8) ?? "").split(separator: "\n") where line.contains("\"custom-title\"") {
+                    if let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                       let t = o["customTitle"] as? String, !t.isEmpty { title = t }
+                }
+            }
+        }
+        titleCache[path] = (size, title)
+        return title
     }
 
     /// Parent session of a local sub-chat: first line of its transcript ("derived-from"), cached.
@@ -180,7 +204,7 @@ enum StageRenderer {
     static func focus(_ acts: [Actor], selected: String?, selectedAt: Double) -> Actor? {
         let picked = acts.first { $0.key == selected }
         if let p = picked, CACurrentMediaTime() - selectedAt < 20 { return p }
-        return acts.first { $0.needsYou } ?? picked ?? acts.first
+        return acts.first { $0.needsYou } ?? acts.first { $0.asking } ?? picked ?? acts.first
     }
 
     /// The queue: whoever needs you first, the rest in a fixed order so they don't jump around.
@@ -188,7 +212,7 @@ enum StageRenderer {
         // Sub-chats line up right behind their parent; families with someone waiting come first.
         let keys = Set(acts.map(\.key))
         let tops = acts.filter { $0.parent.isEmpty || !keys.contains($0.parent) }
-        func needs(_ a: Actor) -> Bool { a.needsYou || acts.contains { $0.parent == a.key && $0.needsYou } }
+        func needs(_ a: Actor) -> Bool { a.needsYou || a.asking || acts.contains { $0.parent == a.key && ($0.needsYou || $0.asking) } }
         let sortedTops = tops.sorted {
             if needs($0) != needs($1) { return needs($0) }
             return ($0.host, $0.project, $0.key) < ($1.host, $1.project, $1.key)
@@ -201,6 +225,9 @@ enum StageRenderer {
         var title = a.project
         if a.remote { title += " · \(a.host)" }
         var parts: [String] = []
+        if a.asking {
+            return Scene(mood: .idle, t: t, title: title, subtitle: "hat eine Rückfrage an dich · tippen öffnet Claude")
+        }
         switch a.state == "done" ? .done : mood(a) {
         case .working:
             parts.append(StatusModel.label(for: a.tool))
@@ -289,6 +316,7 @@ enum StageRenderer {
             drawExtras(c, a, body: r, ctx: ctx(a), t: t)
             if !a.pending.isEmpty { drawBadge("\(a.pending.count)", at: CGPoint(x: r.maxX - 2, y: 6)) }
             else if a.needsYou { drawBadge("!", at: CGPoint(x: r.maxX - 2, y: 6)) }
+            else if a.asking { drawBadge("?", at: CGPoint(x: r.maxX - 2, y: 6), color: askColor) }
             hits.append((CGRect(x: x, y: 0, width: slot(a), height: height), a.key))
             x += slot(a)
         }
@@ -302,9 +330,12 @@ enum StageRenderer {
         }
     }
 
-    static func drawBadge(_ text: String, at p: CGPoint) {
+    /// Blue: a question for you in the chat (red badges are permissions).
+    static let askColor = NSColor(srgbRed: 0x37 / 255, green: 0x8A / 255, blue: 0xDD / 255, alpha: 1)
+
+    static func drawBadge(_ text: String, at p: CGPoint, color: NSColor = badge) {
         let r = NSRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)
-        badge.setFill()
+        color.setFill()
         NSBezierPath(ovalIn: r).fill()
         let s = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .semibold), .foregroundColor: NSColor.white])
         s.draw(at: NSPoint(x: r.midX - s.size().width / 2, y: r.midY - s.size().height / 2))

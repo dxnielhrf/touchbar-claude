@@ -67,6 +67,12 @@ GIT
   printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$transcript" "$cwd" "$app" "$chain" "$project" "$branch" "${pcmds# }" "$entry" > "$meta/$sid"
 fi
 
+# Waiting for your answer in the chat (a question, not a permission): "asking" (see tbc-bridge.sh).
+if [ "$state" = done ] || { [ "$state" = working ] && [ "$tool" = AskUserQuestion ]; }; then
+  b="$HOME/.claude/claudebar/tbc-bridge.sh"
+  [ -f "$b" ] && [ "$(printf '%s' "$input" | sh "$b" asks)" = 1 ] && state=asking
+fi
+
 if [ "$state" = "end" ]; then
   rm -f "$f" "$HOME/.claude/claudebar/meta/$sid"
   exit 0
@@ -84,7 +90,7 @@ case "$state" in
     if [ "$pstate" = "working" ] || [ "$pstate" = "waiting" ]; then work=$pwork; fi
     [ "$pstate" = "working" ] && since=$psince
     ;;
-  waiting|done)
+  waiting|done|asking)
     if [ "$pstate" = "working" ] || [ "$pstate" = "waiting" ]; then work=$pwork; fi
     [ "$pstate" = "$state" ] && since=$psince
     ;;

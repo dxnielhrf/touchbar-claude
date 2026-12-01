@@ -65,6 +65,7 @@ final class StatusModel {
     var queueOffset = 0
     var ctxCache: [String: (at: Double, value: Int?)] = [:]
     var parentCache: [String: String] = [:]
+    var titleCache: [String: (size: UInt64, title: String?)] = [:]
 
     func tick() {
         let now = CACurrentMediaTime()
@@ -72,7 +73,7 @@ final class StatusModel {
         lastPoll = now
         sessions = Self.readSessions()
         // A local session that went on (answered in the Claude app) releases its request on the bar.
-        for s in sessions where s.state == "done" || s.state == "idle" { bridge.sessionMovedOn(s.id, at: s.updated) }
+        for s in sessions where ["done", "idle", "asking"].contains(s.state) { bridge.sessionMovedOn(s.id, at: s.updated) }
         for s in sessions where s.state == "done" || s.state == "idle" { bridge.clearSubagents(s.id) }
         var m = computeMood()
         if let p = preview {
@@ -434,6 +435,7 @@ final class MascotView: NSView {
             Renderer.textOffset = 0
             StageRenderer.unstyle()
             StageRenderer.drawMinis(c, focus, x: 46, y: 18, t: t)
+            if focus.asking { StageRenderer.drawBadge("?", at: CGPoint(x: 40, y: 7), color: StageRenderer.askColor) }
             h.append((r, focus.key))
             StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, offset: model.queueOffset, ctx: { [model] in model.context($0) }, hits: &h)
         }
@@ -913,9 +915,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         var now: [String: (needs: Bool, state: String)] = [:]
         var finished = false, needs = false
         for a in model.actors {
-            now[a.key] = (a.needsYou, a.state)
+            now[a.key] = (a.needsYou || a.asking, a.state)
             guard let before = lastStates[a.key] else { continue }   // new on the bar: no sound
-            if a.needsYou && !before.needs { needs = true }
+            if (a.needsYou || a.asking) && !before.needs { needs = true }
             if a.state == "done" && before.state != "done" { finished = true }
         }
         lastStates = now

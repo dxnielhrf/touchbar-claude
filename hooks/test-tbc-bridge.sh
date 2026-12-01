@@ -36,5 +36,16 @@ check "1 0" Write '{"file_path":"/Users/x/new.md"}'
 check "0 0" ExitPlanMode '{"plan":"do things"}'
 check "0 0" mcp__x__y '{}'
 check "0 0" Bash '{"command":""}'
+# Is Claude waiting for an answer in the chat?
+T=$(mktemp -d)
+asks() { printf '{"transcript_path":"%s/%s.jsonl"}' "$T" "$1" | sh ./tbc-bridge.sh asks; }
+want() { got=$(asks "$1"); [ "$got" = "$2" ] || { echo "FAIL asks $1: want $2 got $got"; fail=1; }; }
+printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Soll ich weitermachen?  "}]}}' > "$T/q.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Fertig."}]}}' > "$T/done.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__ccd_turn__wrap_up","input":{"ask":"Weiter?"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x"}]}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Erledigt."}]}}' > "$T/wrap.jsonl"
+{ cat "$T/wrap.jsonl"; printf '%s\n' '{"type":"user","message":{"content":"ja"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Gemacht."}]}}'; } > "$T/old.jsonl"
+want q 1; want done 0; want wrap 1; want old 0
+[ "$(echo '{"tool_name":"AskUserQuestion"}' | sh ./tbc-bridge.sh asks)" = 1 ] || { echo "FAIL asks AskUserQuestion"; fail=1; }
+rm -r "$T"
 [ "$fail" = 0 ] && echo "all ok"
 exit $fail

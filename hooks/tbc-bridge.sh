@@ -36,8 +36,26 @@ classify() {
   [ "$known" = 1 ] && [ -n "$detail" ] && [ "$destructive" = 0 ] && [ "$complex" = 0 ] && approvable=1
 }
 
+# Does Claude wait for your answer in the chat? A question dialog (AskUserQuestion) now, or the turn
+# that just ended asks you something (its last text ends with "?", or a wrap-up with a question).
+asks() {
+  [ "$tool" = AskUserQuestion ] && { echo 1; return; }
+  t=$(j '.transcript_path // ""')
+  [ -f "$t" ] || { echo 0; return; }
+  tail -n 60 "$t" | "$JQ" -rs '
+    . as $all
+    | ([range(length)] | map(select($all[.].type == "user" and (($all[.].message.content | type) == "string"
+        or ([$all[.].message.content[]? | select(.type? == "text")] | length > 0)))) | last // -1) as $i
+    | [ $all[($i + 1):][] | select(.type == "assistant") ] as $a
+    | ($a | map(.message.content[]?) ) as $blocks
+    | ([$blocks[] | select(.type? == "tool_use" and ((.name == "AskUserQuestion") or ((.name | endswith("wrap_up")) and (.input.ask? // "") != "")))] | length > 0) as $tool
+    | ([$blocks[] | select(.type? == "text") | .text] | last // "" | gsub("\\s+$"; "") | endswith("?")) as $q
+    | if $tool or $q then 1 else 0 end' 2>/dev/null || echo 0
+}
+
 mode="$1"
 if [ "$mode" = classify ]; then classify; echo "$approvable $destructive"; exit 0; fi
+if [ "$mode" = asks ]; then asks; exit 0; fi
 
 [ -f "$dir/config" ] && [ -f "$dir/header" ] || exit 0
 TBC_URL=$(sed -n 's/^TBC_URL=//p' "$dir/config" | head -1)
@@ -46,11 +64,21 @@ TBC_URL=$(sed -n 's/^TBC_URL=//p' "$dir/config" | head -1)
 cwd=$(j '.cwd // ""')
 top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)
 project=$(basename "${top:-${cwd:-?}}")
+# The chat's own title (as in the Claude app's sidebar) beats the folder name ("scratch-2026-…").
+tp=$(j '.transcript_path // ""')
+if [ -f "$tp" ]; then
+  title=$(grep -F '"custom-title"' "$tp" | tail -n 1 | "$JQ" -r '.customTitle // empty' 2>/dev/null)
+  [ -n "$title" ] && project=$title
+fi
 sid=$(j '.session_id // ""')
 host=$(hostname -s)
 
 if [ "$mode" = event ]; then
   state="$2"
+  # Waiting for your answer in the chat (not a permission): its own state on the bar.
+  if [ "$state" = done ] || { [ "$state" = working ] && [ "$tool" = AskUserQuestion ]; }; then
+    [ "$(asks)" = 1 ] && state=asking
+  fi
   ctx=null
   transcript=$(j '.transcript_path // ""')
   if [ "$state" != end ] && [ -f "$transcript" ]; then
@@ -73,7 +101,8 @@ if [ "$mode" = permission ]; then
   exec 2>/dev/null   # no job-control noise when we hang up on curl
   # Files inside the project are shown relative to it (the bar names the project), so they fit.
   case "$tool" in Edit|Write|MultiEdit|NotebookEdit)
-    if [ -n "$top" ]; then case "$detail" in "$top"/*) detail=${detail#"$top"/} ;; esac; fi ;;
+    base=${top:-$cwd}
+    if [ -n "$base" ]; then case "$detail" in "$base"/*) detail=${detail#"$base"/} ;; esac; fi ;;
   esac
   classify
   body=$("$JQ" -nc --arg h "$host" --arg s "$sid" --arg p "$project" --arg t "$tool" --arg d "$detail" \
@@ -103,7 +132,13 @@ if [ "$mode" = permission ]; then
     sleep 1
     [ -n "$tuid" ] || tuid=$(find_id)
     if [ -n "$tuid" ] && answered "$tuid"; then
-      kill "$cpid" 2>/dev/null; rm -f "$out"; exit 0
+      kill "$cpid" 2>/dev/null; rm -f "$out"
+      # Denied in the dialog: Claude stops the turn without a Stop hook, so say it here.
+      if tail -n 60 "$transcript" 2>/dev/null | grep -F "\"tool_use_id\":\"$tuid\"" | grep -q '"is_error":true'; then
+        printf '%s' "$input" | sh "$0" event idle
+        [ -x "$HOME/.claude/claudebar/claudebar-hook.sh" ] && printf '%s' "$input" | "$HOME/.claude/claudebar/claudebar-hook.sh" idle
+      fi
+      exit 0
     fi
   done
   wait "$cpid" 2>/dev/null
