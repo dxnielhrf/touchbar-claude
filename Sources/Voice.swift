@@ -2,17 +2,17 @@ import Cocoa
 
 /// The microphone key on the bar: brings the Claude app forward and presses its voice shortcut,
 /// so you dictate into Claude's own input and see the text appear live. Tap again to stop.
-/// Set the same shortcut in Claude → Settings → General → Voice shortcut (custom). Default ⌃⌥V;
+/// Uses Claude's "Diktat-Tastenkombination" (Settings → General), default ⌘D;
 /// change with `defaults write com.touchbarclaude.app voiceKeyCode -int <code>` and
-/// `defaults write com.touchbarclaude.app voiceMods -string "ctrl,alt"` (ctrl, alt, shift, cmd).
+/// `defaults write com.touchbarclaude.app voiceMods -string "cmd"` (ctrl, alt, shift, cmd).
 enum Dictation {
     static var keyCode: CGKeyCode {
         let k = UserDefaults.standard.integer(forKey: "voiceKeyCode")
-        return k > 0 ? CGKeyCode(k) : 9   // 9 = V
+        return k > 0 ? CGKeyCode(k) : 2   // 2 = D
     }
 
     static var flags: CGEventFlags {
-        let s = UserDefaults.standard.string(forKey: "voiceMods") ?? "ctrl,alt"
+        let s = UserDefaults.standard.string(forKey: "voiceMods") ?? "cmd"
         var f: CGEventFlags = []
         for m in s.lowercased().split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
             switch m {
