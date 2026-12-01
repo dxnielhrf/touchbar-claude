@@ -438,6 +438,14 @@ final class MascotView: NSView {
             h.append((r, focus.key))
             StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, offset: model.queueOffset, ctx: { [model] in model.context($0) }, hits: &h)
         }
+        // Something is broken (Tailscale off, port busy, no permission): a small warning, tap for details.
+        let problems = (NSApp.delegate as? AppDelegate)?.problems ?? []
+        if !problems.isEmpty, let warn = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Problem") {
+            let r = NSRect(x: bounds.maxX - 18, y: 7, width: 16, height: 16)
+            NSColor.systemYellow.set()
+            warn.withSymbolConfiguration(.init(paletteColors: [.black, .systemYellow]))?.draw(in: r)
+            h.append((r.insetBy(dx: -4, dy: -7), "+problems"))
+        }
         hits = h
     }
 }
@@ -806,6 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     private func stageTapped(_ key: String?) {
         if key == "+more" { model.queueOffset += 1; return }
+        if key == "+problems" { statusItem.button?.performClick(nil); return }   // details in the menu
         guard let key, !key.isEmpty, let a = model.actors.first(where: { $0.key == key }) else {
             model.activateFocusApp()
             return
@@ -1080,10 +1089,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         statusItem.menu = menu
     }
 
+    /// What doesn't work right now (shown as a warning on the bar and listed in the menu).
+    var problems: [String] {
+        var p = model.bridge.problems
+        if !AXIsProcessTrusted() { p.append("Bedienungshilfen fehlen: Diktat und Befehle gehen nicht") }
+        return p
+    }
+
+    private var dynamicItems: [NSMenuItem] = []
+
     func menuWillOpen(_ menu: NSMenu) {
         let s = model.scene()
         statusLine.title = "\(s.title.trimmingCharacters(in: CharacterSet(charactersIn: "."))) — \(s.subtitle)"
+        // Open permissions (works even if the Touch Bar part ever stops working) and problems, on top.
+        dynamicItems.forEach { menu.removeItem($0) }
+        dynamicItems = []
+        var at = 1
+        func add(_ item: NSMenuItem) { menu.insertItem(item, at: at); dynamicItems.append(item); at += 1 }
+        for text in problems {
+            let i = NSMenuItem(title: "⚠︎ " + text, action: nil, keyEquivalent: ""); i.isEnabled = false; add(i)
+        }
+        for q in model.bridge.requests {
+            let head = "\(q.project) · \(q.host): \(q.detail.isEmpty ? q.tool : q.detail)"
+            let item = NSMenuItem(title: String(head.prefix(70)), action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            if q.approvable {
+                let yes = sub.addItem(withTitle: "Ja, einmal erlauben", action: #selector(menuDecide(_:)), keyEquivalent: "")
+                yes.target = self; yes.representedObject = (q, true)
+            }
+            let no = sub.addItem(withTitle: "Nein", action: #selector(menuDecide(_:)), keyEquivalent: "")
+            no.target = self; no.representedObject = (q, false)
+            let app = sub.addItem(withTitle: "In der Claude-App öffnen", action: #selector(openClaudeFromMenu), keyEquivalent: "")
+            app.target = self
+            item.submenu = sub
+            add(item)
+        }
+        if at > 1 { add(.separator()) }
     }
+
+    @objc private func menuDecide(_ sender: NSMenuItem) {
+        guard let (q, allow) = sender.representedObject as? (Bridge.Request, Bool) else { return }
+        model.bridge.decide(q, allow: allow)
+    }
+
+    @objc private func openClaudeFromMenu() { openClaude() }
 
     @objc private func toggleAuto(_ sender: NSMenuItem) {
         autoShow.toggle()

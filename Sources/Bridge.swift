@@ -72,6 +72,18 @@ final class Bridge {
     var onChange: (() -> Void)?
 
     private var listeners: [String: NWListener] = [:]    // by local address
+
+    /// What keeps the bridge from working, in words (empty: all fine).
+    var problems: [String] {
+        var p: [String] = []
+        if token.isEmpty { p.append("Kein Token in ~/.claude/tbc/header") }
+        if listeners["127.0.0.1"] == nil { p.append("Port \(Self.port) belegt (läuft Touchbar Claude doppelt?)") }
+        if !peers.isEmpty {
+            if Self.tailscaleIPv4() == nil { p.append("Tailscale ist aus: andere Macs erreichen die Touchbar nicht") }
+            else if listeners.count < 2 { p.append("Kein Empfang über Tailscale") }
+        }
+        return p
+    }
     private var token = ""
     private var peers: Set<String> = []
     private var timer: Timer?
