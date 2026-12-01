@@ -21,6 +21,8 @@ struct Actor {
 }
 
 extension StatusModel {
+    /// A session nobody touched for this long leaves the bar (it comes back with its next prompt).
+    static let idleHide: Double = 20 * 60
     static let localHost: String = ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
 
     /// Every live session, most urgent first: open requests (oldest first), waiting, working, the rest.
@@ -28,6 +30,7 @@ extension StatusModel {
         let now = Date().timeIntervalSince1970
         var out: [Actor] = sessions.compactMap { s in
             if s.state == "working", now - s.updated > Self.staleWorking { return nil }
+            if s.state != "working", now - s.updated > Self.idleHide { return nil }   // finished and left alone
             let m = meta(s.id)
             let project = m.count > 4 && !m[4].isEmpty ? m[4] : (m.count > 1 ? (m[1] as NSString).lastPathComponent : "Claude")
             return Actor(key: s.id, host: Self.localHost, project: project, state: s.state, updated: s.updated, remote: false,
@@ -35,6 +38,7 @@ extension StatusModel {
         }
         for r in bridge.remote.values {
             if r.state == "working", now - r.updated > Self.staleWorking { continue }
+            if r.state != "working", now - r.updated > Self.idleHide { continue }
             out.append(Actor(key: r.session, host: r.host, project: r.project, state: r.state, updated: r.updated,
                              remote: r.host != Self.localHost, ctx: r.ctx,
                              workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool))
