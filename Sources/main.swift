@@ -341,7 +341,7 @@ final class MascotView: NSView {
     /// Override with `defaults write com.touchbarclaude.app pageWidth -float <pt>`.
     static let fullWidth: CGFloat = {
         if let w = UserDefaults.standard.object(forKey: "pageWidth") as? Double, w >= 300 { return CGFloat(w) }
-        return smallTouchBar ? 820 : 905   // the whole bar up to the page switcher, which sits at the far right
+        return smallTouchBar ? 752 : 837   // the whole bar up to the mic key and page switcher at the far right
     }()
 
     /// 13-inch MacBook Pros with a Touch Bar (2016-2022).
@@ -417,6 +417,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     let trayId = NSTouchBarItem.Identifier("com.touchbarclaude.tray")
     let mainId = NSTouchBarItem.Identifier("com.touchbarclaude.main")
     let navId = NSTouchBarItem.Identifier("com.touchbarclaude.nav")
+    let micId = NSTouchBarItem.Identifier("com.touchbarclaude.mic")
+    let micButton = NSButton(image: Dictation.micImage(on: false) ?? NSImage(), target: nil, action: nil)
+    private var dictating = false
+    private var dictationGen = 0
     var bar: NSTouchBar!
     var trayView: MascotView!
     var fullView: MascotView!
@@ -506,7 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
         bar = NSTouchBar()
         bar.delegate = self
-        bar.defaultItemIdentifiers = [mainId, navId]
+        bar.defaultItemIdentifiers = [mainId, micId, navId]
 
         let tray = NSCustomTouchBarItem(identifier: trayId)
         tray.view = trayView
@@ -697,6 +701,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         fullView.isHidden = page != .status
     }
 
+    // MARK: Dictation (mic key)
+
+    /// Claude app forward (started if needed), then its voice shortcut. Tap again: the same shortcut stops it.
+    @objc private func toggleDictation() {
+        guard KeyTyper.allowed else {
+            KeyTyper.requestAccess()
+            return
+        }
+        let wasRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: CommandCatalog.desktopBundleId).isEmpty
+        openClaude()
+        func attempt(_ n: Int) {
+            let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == CommandCatalog.desktopBundleId
+            if front {
+                DispatchQueue.main.asyncAfter(deadline: .now() + (wasRunning ? 0.15 : 1.5)) { [weak self] in
+                    Dictation.pressShortcut()
+                    self?.setDictating(!(self?.dictating ?? false))
+                }
+            } else if n < 100 {   // up to ~10 s while the app starts
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { attempt(n + 1) }
+            }
+        }
+        attempt(0)
+    }
+
+    private func setDictating(_ on: Bool) {
+        dictating = on
+        micButton.image = Dictation.micImage(on: on)
+        micButton.bezelColor = on ? NSColor.systemRed : nil
+        dictationGen += 1
+        let gen = dictationGen
+        // We can't see when Claude stops listening by itself: reset the key after 2 minutes.
+        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in if self?.dictationGen == gen { self?.setDictating(false) } } }
+    }
+
     private func openClaude() {
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: CommandCatalog.desktopBundleId).first {
             app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
@@ -784,6 +822,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         switch id {
         case mainId: item.view = pageHost
         case navId: item.view = nav
+        case micId:
+            micButton.target = self
+            micButton.action = #selector(toggleDictation)
+            micButton.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            item.view = micButton
         default: return nil
         }
         return item
