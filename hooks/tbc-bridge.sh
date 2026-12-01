@@ -49,7 +49,8 @@ asks() {
     | [ $all[($i + 1):][] | select(.type == "assistant") ] as $a
     | ($a | map(.message.content[]?) ) as $blocks
     | ([$blocks[] | select(.type? == "tool_use" and ((.name == "AskUserQuestion") or ((.name | endswith("wrap_up")) and (.input.ask? // "") != "")))] | length > 0) as $tool
-    | ([$blocks[] | select(.type? == "text") | .text] | last // "" | gsub("\\s+$"; "") | endswith("?")) as $q
+    | ([$blocks[] | select(.type? == "text") | .text] | last // "" | split("\n") | map(select(test("\\S"))) | last // ""
+       | test("\\?(\\s|\\*|$)")) as $q
     | if $tool or $q then 1 else 0 end' 2>/dev/null || echo 0
 }
 
