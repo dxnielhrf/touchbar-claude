@@ -184,3 +184,17 @@ This removes the hooks, the status line, the login item and the app's files in `
 Original [Touchbar Claude](https://github.com/nokzon/touchbar-claude) made by [Janelle Tan](https://github.com/nokzon). Command bar, Stats page and Claude app usage added by [@SyedAliAsghar-512](https://github.com/SyedAliAsghar-512). Released under the [MIT License](LICENSE).
 
 If you share or build on this, please keep the copyright notice and link back to both.
+
+## Several Macs and approving from the Touch Bar (fork addition)
+
+- Every session gets its own Claude. The one that needs you stands on the left with a speech bubble; the
+  others queue small on the right (Claudes on another Mac in blue), with a badge for open permission requests.
+- Tap a Claude with a badge to see the request: **Nein** always works; **Ja** only shows when the whole
+  command fits on the bar and `hooks/tbc-bridge.sh` found nothing risky (rm, git push, sudo, deploy, cloud
+  CLIs, chained commands, ...). Everything else says **In App** and is answered in Claude's own dialog,
+  which keeps showing in parallel. If the MacBook can't be reached, the hook gives up within ~1 s.
+- This Mac: `./install.sh --login --peer <other Mac's Tailscale IP>`. It creates `~/.claude/tbc/` (token
+  and config, never in the repo) and listens on 127.0.0.1 and the Tailscale address, port 47820.
+- Other Mac: `./install-remote.sh http://<this Mac's Tailscale IP>:47820 <copy of ~/.claude/tbc/header>`
+  (only needs jq and curl). Undo with `--uninstall` on either side.
+- Self-check of the risk rules: `sh hooks/test-tbc-bridge.sh`.

@@ -55,12 +55,18 @@ final class StatusModel {
     private var lastPoll = 0.0
     private var preview: (mood: Mood, until: Double)?
     var onMoodChange: ((Mood) -> Void)?
+    /// Sessions on other Macs and open permission requests (see Bridge.swift).
+    let bridge = Bridge()
+    /// The session you tapped in the queue: it takes the stage while it still needs you.
+    var selectedKey: String?
 
     func tick() {
         let now = CACurrentMediaTime()
         guard now - lastPoll >= 0.4 else { return }
         lastPoll = now
         sessions = Self.readSessions()
+        // A local session that went on (answered in the Claude app) releases its request on the bar.
+        for s in sessions where s.state != "waiting" { bridge.sessionMovedOn(s.id, at: s.updated) }
         var m = computeMood()
         if let p = preview {
             if now < p.until { m = p.mood } else { preview = nil }
@@ -109,8 +115,11 @@ final class StatusModel {
     }
 
     private func computeMood() -> Mood {
-        if !waiting.isEmpty { return .waiting }
-        if !working.isEmpty { return .working }
+        if !waiting.isEmpty || anyoneNeedsYou { return .waiting }
+        let now = Date().timeIntervalSince1970
+        if !working.isEmpty || bridge.remote.values.contains(where: { $0.state == "working" && now - $0.updated < Self.staleWorking }) {
+            return .working
+        }
         if !done.isEmpty { return .done }
         return .idle
     }
@@ -157,7 +166,11 @@ final class StatusModel {
 
     /// Brings the app running the focus session to the front (Terminal, iTerm, VS Code, Claude...).
     func activateFocusApp() {
-        focusApp()?.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        if let app = focusApp() {
+            app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: CommandCatalog.desktopBundleId) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())   // Claude isn't open: start it
+        }
     }
 
     /// The hook's notes on a session: transcript, cwd, app, ancestor pids, project, branch, project commands.
@@ -298,6 +311,9 @@ final class MascotView: NSView {
     let model: StatusModel
     let compact: Bool
     var onTap: (() -> Void)?
+    /// Full bar: where the tap landed, with the session drawn there ("" = the status text).
+    var onTapAt: ((String?) -> Void)?
+    private(set) var hits: [(CGRect, String)] = []
     var onLongPress: (() -> Void)?
     private var swallowTap = false
     /// Full bar only: show model / context / usage instead of the status text.
@@ -310,7 +326,7 @@ final class MascotView: NSView {
         self.compact = compact
         super.init(frame: NSRect(x: 0, y: 0, width: compact ? 46 : MascotView.fullWidth, height: 30))
         wantsLayer = true
-        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped))
+        let tap = NSClickGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.allowedTouchTypes = .direct
         addGestureRecognizer(tap)
         let hold = NSPressGestureRecognizer(target: self, action: #selector(held(_:)))
@@ -341,9 +357,14 @@ final class MascotView: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: compact ? 46 : Self.fullWidth, height: 30) }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ g: NSClickGestureRecognizer) {
         if swallowTap { swallowTap = false; return }   // the finger-up that ended a long press
-        onTap?()
+        if let onTapAt {
+            let p = g.location(in: self)
+            onTapAt(hits.last { $0.0.contains(p) }?.1)
+        } else {
+            onTap?()
+        }
     }
 
     @objc private func held(_ g: NSPressGestureRecognizer) {
@@ -359,9 +380,33 @@ final class MascotView: NSView {
             Renderer.draw(c, bounds: NSRect(x: 0, y: 0, width: 46, height: bounds.height), scene: model.scene(), compact: true)
             let (d, l) = model.detailInfo()
             DetailsRenderer.draw(c, bounds: bounds, details: d, limits: l)
+        } else if compact {
+            Renderer.draw(c, bounds: bounds, scene: model.scene(), compact: true)
         } else {
-            Renderer.draw(c, bounds: bounds, scene: model.scene(), compact: compact)
+            drawStage(c)
         }
+    }
+
+    /// Bühne: who needs you stands big with a bubble, everyone else queues small on the right.
+    private func drawStage(_ c: CGContext) {
+        let acts = model.actors
+        let t = CACurrentMediaTime() - model.animStart
+        var h: [(CGRect, String)] = []
+        let needy = acts.filter { $0.needsYou }
+        if let focus = needy.first(where: { $0.key == model.selectedKey }) ?? needy.first {
+            let qw = StageRenderer.drawQueue(c, bounds: bounds, others: acts.filter { $0.key != focus.key }, t: t, hits: &h)
+            let r = NSRect(x: 0, y: 0, width: bounds.width - qw, height: bounds.height)
+            StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
+            h.append((r, focus.key))
+        } else {
+            let qw = StageRenderer.drawQueue(c, bounds: bounds, others: Array(acts.dropFirst()), t: t, hits: &h)
+            let r = NSRect(x: 0, y: 0, width: bounds.width - qw, height: bounds.height)
+            if let first = acts.first { Renderer.tint = StageRenderer.tint(first) }
+            Renderer.draw(c, bounds: r, scene: model.scene(), compact: false)
+            Renderer.tint = Renderer.localTint
+            h.append((r, ""))
+        }
+        hits = h
     }
 }
 
@@ -382,6 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private(set) var page: Page = .status
     let pageHost = NSView()
     let commandsPage = CommandsPage(frame: .zero)
+    let approvalView = ApprovalView(frame: .zero)
     let today = TodayStats()
     var statsView: StatsView!
     var nav: NSSegmentedControl!
@@ -454,7 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             self?.setPage(.status)
             self?.fullView.detailsUntil = CACurrentMediaTime() + 15
         }
-        fullView.onTap = { [weak self] in self?.model.activateFocusApp() }
+        fullView.onTapAt = { [weak self] key in self?.stageTapped(key) }
         fullView.onLongPress = { [weak self] in self?.fullView.toggleDetails() }
         setupPages()
 
@@ -475,6 +521,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if self.keepShowing || (self.autoShow && m != .idle) { self.showBar() }
             if m == .waiting { self.setPage(.status) }   // Claude needs you: show that, whatever page is up
         }
+        model.bridge.onChange = { [weak self] in
+            guard let self, !self.asleep, !self.steppedAside else { return }
+            if self.model.anyoneNeedsYou { self.showBar(); if self.page == .commands { self.setPage(.status) } }
+        }
+        model.bridge.start()
         model.tick()
         if onlyWithClaude && !ClaudePresence.isRunning() {
             sleep()   // started at login with no Claude around: stay out of sight until one starts
@@ -490,7 +541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     /// Show the bar, the Control Strip mascot and the menu bar icon only while the Claude app or
     /// Claude Code in a terminal is running. Otherwise everything is hidden and the animation stops.
     var onlyWithClaude: Bool {
-        get { UserDefaults.standard.object(forKey: "onlyWithClaude") as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: "onlyWithClaude") as? Bool ?? false }   // off: a Claude always waits, a tap opens the app
         set { UserDefaults.standard.set(newValue, forKey: "onlyWithClaude") }
     }
     private(set) var asleep = false
@@ -556,6 +607,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func frame() {
         model.tick()
         checkScreenshot()
+        if !approvalView.isHidden {
+            if let q = approvalView.request, !model.bridge.requests.contains(where: { $0 === q }) || approvalView.expired {
+                closeApproval()
+            } else {
+                approvalView.needsDisplay = true
+            }
+        }
         switch page {
         case .status: fullView.needsDisplay = true
         case .stats:
@@ -574,7 +632,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         pageHost.translatesAutoresizingMaskIntoConstraints = false
         pageHost.widthAnchor.constraint(equalToConstant: MascotView.fullWidth).isActive = true
         pageHost.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        for v in [fullView!, commandsPage, statsView!] as [NSView] {
+        approvalView.isHidden = true
+        approvalView.onDecide = { [weak self] q, allow in
+            guard let self else { return }
+            self.model.bridge.decide(q, allow: allow)
+            if let next = self.model.actors.first(where: { $0.key == q.session })?.pending.first {
+                self.approvalView.request = next
+            } else {
+                self.closeApproval()
+            }
+        }
+        approvalView.onInApp = { [weak self] in self?.closeApproval(); self?.openClaude() }
+        approvalView.onClose = { [weak self] in self?.closeApproval() }
+        for v in [fullView!, commandsPage, statsView!, approvalView] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             pageHost.addSubview(v)
             NSLayoutConstraint.activate([
@@ -599,7 +669,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         setPage(.status)
     }
 
+    // MARK: Stage taps and approvals
+
+    private func stageTapped(_ key: String?) {
+        guard let key, !key.isEmpty, let a = model.actors.first(where: { $0.key == key }) else {
+            model.activateFocusApp()
+            return
+        }
+        if !a.pending.isEmpty {
+            model.selectedKey = a.key
+            approvalView.actor = a
+            approvalView.request = a.pending.first
+            approvalView.isHidden = false
+            fullView.isHidden = true
+        } else if a.needsYou, model.selectedKey != a.key, fullView.hits.last?.1 != a.key {
+            model.selectedKey = a.key      // tapped in the queue: bring it on stage first
+        } else if a.remote {
+            openClaude()                   // Remote Control sessions are answered in this Mac's Claude app
+        } else {
+            model.activateFocusApp()
+        }
+    }
+
+    private func closeApproval() {
+        approvalView.isHidden = true
+        approvalView.request = nil
+        fullView.isHidden = page != .status
+    }
+
+    private func openClaude() {
+        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: CommandCatalog.desktopBundleId).first {
+            app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
+        } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: CommandCatalog.desktopBundleId) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
     func setPage(_ p: Page) {
+        if p != .status, !approvalView.isHidden { closeApproval() }
         page = p
         fullView.isHidden = p != .status
         commandsPage.isHidden = p != .commands

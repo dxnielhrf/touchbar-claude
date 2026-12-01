@@ -2,7 +2,9 @@
 # Builds Touchbar Claude, installs the Claude Code hooks, and (optionally) starts it at login.
 #   ./install.sh            build + hooks + launch
 #   ./install.sh --login    also start Touchbar Claude automatically when you log in
+#   ./install.sh --peer 100.x.y.z   also accept events and permission requests from that Mac (its Tailscale IP)
 #   ./install.sh --uninstall
+# Other Macs whose sessions should show up on this Touch Bar: see install-remote.sh.
 set -e
 cd "$(dirname "$0")"
 HOOK_DIR="$HOME/.claude/claudebar"
@@ -16,7 +18,7 @@ p = sys.argv[1]
 s = json.load(open(p))
 hooks = s.get("hooks", {})
 for ev in list(hooks):
-    hooks[ev] = [g for g in hooks[ev] if not any("claudebar-hook" in h.get("command", "") for h in g.get("hooks", []))]
+    hooks[ev] = [g for g in hooks[ev] if not any(k in h.get("command", "") for h in g.get("hooks", []) for k in ("claudebar-hook", "tbc-bridge"))]
     if not hooks[ev]: del hooks[ev]
 if not hooks: s.pop("hooks", None)
 if "claudebar" in s.get("statusLine", {}).get("command", ""): s.pop("statusLine")
@@ -24,13 +26,33 @@ json.dump(s, open(p, "w"), indent=2)
 PY
   launchctl unload "$AGENT" 2>/dev/null || true
   rm -f "$AGENT"; pkill -x TouchbarClaude || true
-  rm -rf "$HOOK_DIR"
+  rm -rf "$HOOK_DIR" "$HOME/.claude/tbc"
   echo "Touchbar Claude removed."
   exit 0
 fi
 
+LOGIN=0; PEERS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --login) LOGIN=1 ;;
+    --peer) shift; PEERS="${PEERS:+$PEERS,}$1" ;;
+  esac
+  shift
+done
+
 ./build.sh
 mkdir -p "$HOOK_DIR"
+cp hooks/tbc-bridge.sh "$HOOK_DIR/tbc-bridge.sh"
+chmod +x "$HOOK_DIR/tbc-bridge.sh"
+
+# Bridge: a random token (shared with your other Macs, never in the repo) and who may connect.
+TBC="$HOME/.claude/tbc"
+mkdir -p "$TBC"; chmod 700 "$TBC"
+if [ ! -f "$TBC/header" ]; then
+  ( umask 077; printf 'Authorization: Bearer %s\n' "$(openssl rand -hex 24)" > "$TBC/header" )
+fi
+OLD_PEERS=$(sed -n 's/^TBC_PEERS=//p' "$TBC/config" 2>/dev/null)  || true
+( umask 077; printf 'TBC_URL=http://127.0.0.1:47820\nTBC_PEERS=%s\n' "${PEERS:-$OLD_PEERS}" > "$TBC/config" )
 cp hooks/claudebar-hook.sh "$HOOK_DIR/claudebar-hook.sh"
 chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"
@@ -51,6 +73,11 @@ wanted = [
     ("Stop", None, "done"),
     ("SessionEnd", None, "end"),
 ]
+# Permission requests go to the Touch Bar too (they wait for a tap; Claude's own dialog shows meanwhile).
+bridge = '"$HOME/.claude/claudebar/tbc-bridge.sh" permission'
+groups = [g for g in s.setdefault("hooks", {}).get("PermissionRequest", []) if not any("tbc-bridge" in h.get("command", "") for h in g.get("hooks", []))]
+groups.append({"matcher": "*", "hooks": [{"type": "command", "command": bridge, "timeout": 600}]})
+s["hooks"]["PermissionRequest"] = groups
 hooks = s.setdefault("hooks", {})
 for ev, matcher, st in wanted:
     groups = [g for g in hooks.get(ev, []) if not any("claudebar-hook" in h.get("command", "") for h in g.get("hooks", []))]
@@ -67,7 +94,7 @@ json.dump(s, open(p, "w"), indent=2)
 print("Hooks installed in", p)
 PY
 
-if [ "$1" = "--login" ]; then
+if [ "$LOGIN" = 1 ]; then
   mkdir -p "$HOME/Library/LaunchAgents"
   cat > "$AGENT" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -76,6 +103,7 @@ if [ "$1" = "--login" ]; then
   <key>Label</key><string>com.touchbarclaude.app</string>
   <key>ProgramArguments</key><array><string>$(pwd)/build/Touchbar Claude.app/Contents/MacOS/TouchbarClaude</string></array>
   <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 </dict></plist>
 PLIST
   launchctl unload "$AGENT" 2>/dev/null || true

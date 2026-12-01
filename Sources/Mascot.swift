@@ -368,6 +368,11 @@ private func viewTop(_ sc: Scene) -> CGFloat {
 // MARK: - Renderer
 
 enum Renderer {
+    /// Body colour; Claudes on another Mac are drawn in `remoteTint`.
+    static var tint: CGColor = C.clay
+    static let localTint = C.clay
+    static let remoteTint = rgb(0x6FB7E8)
+
     /// Draws the scene into `bounds` of a flipped view.
     static func draw(_ c: CGContext, bounds: CGRect, scene: Scene, compact: Bool) {
         let s0 = bounds.height / G.viewUnits
@@ -442,7 +447,7 @@ enum Renderer {
         // Legs pivot at the feet and are clipped at the ground so stretching never pokes through.
         c.saveGState()
         c.clip(to: CGRect(x: -60, y: -80, width: 300, height: 80 + G.ground))
-        c.setFillColor(C.clay)
+        c.setFillColor(tint)
         for i in 0..<4 {
             c.saveGState()
             if p.legHipPivot {
@@ -470,7 +475,7 @@ enum Renderer {
 
         c.saveGState()
         applyBody(c, p)
-        c.setFillColor(C.clay)
+        c.setFillColor(tint)
         var arms = [(p.lArm, G.lArm, G.lPivot)]
         if !p.rArmHidden {
             var r = G.rArm; r.size.width += p.rArmReach
@@ -648,7 +653,7 @@ enum Renderer {
             if reachHigh { cell(-2, 2.9, 0, 4.9) } else { cell(-2, 4.25, 0, 6.3) }
             eyes = [(0.9, 6.45 + drop), (6.0, 7.5 + drop)]
         }
-        c.setFillColor(C.clay)
+        c.setFillColor(tint)
         c.beginPath(); c.addRects(rects); c.fillPath()
         rects.removeAll()
         for (ex, ey) in eyes { cell(ex, ey, ex + 1, ey + 1) }
