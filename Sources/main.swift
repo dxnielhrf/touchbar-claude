@@ -393,18 +393,24 @@ final class MascotView: NSView {
         let t = CACurrentMediaTime() - model.animStart
         var h: [(CGRect, String)] = []
         let needy = acts.filter { $0.needsYou }
+        // The queue follows right after the bubble / status text, so it stays near what you look at.
+        let maxQ = bounds.width * 0.45
         if let focus = needy.first(where: { $0.key == model.selectedKey }) ?? needy.first {
-            let qw = StageRenderer.drawQueue(c, bounds: bounds, others: acts.filter { $0.key != focus.key }, t: t, hits: &h)
-            let r = NSRect(x: 0, y: 0, width: bounds.width - qw, height: bounds.height)
-            StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
-            h.append((r, focus.key))
+            let others = acts.filter { $0.key != focus.key }
+            let qw = StageRenderer.queueWidth(others.count, maxW: maxQ)
+            let r = NSRect(x: 0, y: 0, width: bounds.width - qw - (qw > 0 ? 12 : 0), height: bounds.height)
+            let end = StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
+            h.append((NSRect(x: 0, y: 0, width: end, height: bounds.height), focus.key))
+            StageRenderer.drawQueue(c, x0: end + 12, maxW: maxQ, height: bounds.height, others: others, t: t, hits: &h)
         } else {
-            let qw = StageRenderer.drawQueue(c, bounds: bounds, others: Array(acts.dropFirst()), t: t, hits: &h)
-            let r = NSRect(x: 0, y: 0, width: bounds.width - qw, height: bounds.height)
+            let others = Array(acts.dropFirst())
+            let textEnd: CGFloat = others.isEmpty ? bounds.width : min(bounds.width - StageRenderer.queueWidth(others.count, maxW: maxQ) - 12, 430)
+            let r = NSRect(x: 0, y: 0, width: textEnd, height: bounds.height)
             if let first = acts.first { Renderer.tint = StageRenderer.tint(first) }
             Renderer.draw(c, bounds: r, scene: model.scene(), compact: false)
             Renderer.tint = Renderer.localTint
             h.append((r, ""))
+            StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, hits: &h)
         }
         hits = h
     }

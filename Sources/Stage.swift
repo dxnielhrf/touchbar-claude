@@ -62,7 +62,7 @@ extension StatusModel {
 // MARK: - Drawing the stage
 
 enum StageRenderer {
-    static let itemW: CGFloat = 20
+    static let itemW: CGFloat = 28
     static let paper = NSColor(srgbRed: 0xF4 / 255, green: 0xF1 / 255, blue: 0xEA / 255, alpha: 1)
     static let ink = NSColor(srgbRed: 0x2A / 255, green: 0x1B / 255, blue: 0x16 / 255, alpha: 1)
     static let badge = NSColor(srgbRed: 0xE2 / 255, green: 0x4B / 255, blue: 0x4A / 255, alpha: 1)
@@ -84,29 +84,35 @@ enum StageRenderer {
         return "\(a.project) braucht dich · tippen öffnet Claude"
     }
 
-    /// The queue on the right. Returns its width and records where each Claude is (for taps).
-    @discardableResult
-    static func drawQueue(_ c: CGContext, bounds: CGRect, others: [Actor], t: Double, hits: inout [(CGRect, String)]) -> CGFloat {
-        guard !others.isEmpty else { return 0 }
-        let fit = max(1, Int((bounds.width * 0.4) / itemW))
+    /// Width the queue needs for `n` Claudes when it may use up to `maxW`.
+    static func queueWidth(_ n: Int, maxW: CGFloat) -> CGFloat {
+        guard n > 0 else { return 0 }
+        let fit = max(1, Int(maxW / itemW))
+        return n > fit ? CGFloat(fit - 1) * itemW + 30 : CGFloat(n) * itemW
+    }
+
+    /// The queue, left to right from `x0` (right after the bubble or status text). Records where
+    /// each Claude is, for taps.
+    static func drawQueue(_ c: CGContext, x0: CGFloat, maxW: CGFloat, height: CGFloat, others: [Actor], t: Double, hits: inout [(CGRect, String)]) {
+        guard !others.isEmpty else { return }
+        let fit = max(1, Int(maxW / itemW))
         let shown = others.prefix(others.count > fit ? fit - 1 : fit)
         let more = others.count - shown.count
-        let w = CGFloat(shown.count) * itemW + (more > 0 ? 24 : 0)
-        var x = bounds.maxX - w
+        var x = x0
         for a in shown {
+            // Wider than the body: the "?" and the arms reach out to the right and must not be clipped.
             let r = CGRect(x: x, y: 7, width: itemW - 2, height: 18)
             Renderer.tint = tint(a)
             Renderer.draw(c, bounds: r, scene: Scene(mood: mood(a) == .waiting ? .waiting : .idle, t: t, title: "", subtitle: ""), compact: true)
             Renderer.tint = Renderer.localTint
             if !a.pending.isEmpty { drawBadge("\(a.pending.count)", at: CGPoint(x: r.maxX - 2, y: 6)) }
-            hits.append((CGRect(x: x, y: 0, width: itemW, height: bounds.height), a.key))
+            hits.append((CGRect(x: x, y: 0, width: itemW, height: height), a.key))
             x += itemW
         }
         if more > 0 {
             let s = NSAttributedString(string: "+\(more)", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 1, alpha: 0.6)])
-            s.draw(at: NSPoint(x: x + 3, y: (bounds.height - s.size().height) / 2))
+            s.draw(at: NSPoint(x: x + 3, y: (height - s.size().height) / 2))
         }
-        return w + 6
     }
 
     static func drawBadge(_ text: String, at p: CGPoint) {
@@ -117,13 +123,20 @@ enum StageRenderer {
         s.draw(at: NSPoint(x: r.midX - s.size().width / 2, y: r.midY - s.size().height / 2))
     }
 
-    /// Big Claude + speech bubble for the session that needs you.
-    static func drawFocus(_ c: CGContext, bounds: CGRect, focus a: Actor, text: String, t: Double) {
+    static func bubbleWidth(_ text: String) -> CGFloat {
+        NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12)]).size().width + 24
+    }
+
+    /// Big Claude + speech bubble (as wide as its text, at most `bounds`) for the session that needs you.
+    /// Returns where the bubble ends.
+    static func drawFocus(_ c: CGContext, bounds: CGRect, focus a: Actor, text: String, t: Double) -> CGFloat {
         Renderer.tint = tint(a)
         Renderer.draw(c, bounds: CGRect(x: bounds.minX, y: 0, width: 46, height: bounds.height),
                       scene: Scene(mood: .waiting, t: t, title: "", subtitle: ""), compact: true)
         Renderer.tint = Renderer.localTint
-        drawBubble(bounds: NSRect(x: bounds.minX + 50, y: 4, width: bounds.width - 50, height: 22), text: text, mono: false)
+        let w = min(bubbleWidth(text), bounds.width - 50)
+        drawBubble(bounds: NSRect(x: bounds.minX + 50, y: 4, width: w, height: 22), text: text, mono: false)
+        return bounds.minX + 50 + w
     }
 
     static func drawBubble(bounds r: NSRect, text: String, mono: Bool) {

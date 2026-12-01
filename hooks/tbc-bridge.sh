@@ -67,6 +67,7 @@ if [ "$mode" = event ]; then
 fi
 
 if [ "$mode" = permission ]; then
+  exec 2>/dev/null   # no job-control noise when we hang up on curl
   # Files inside the project are shown relative to it (the bar names the project), so they fit.
   case "$tool" in Edit|Write|MultiEdit|NotebookEdit)
     if [ -n "$top" ]; then case "$detail" in "$top"/*) detail=${detail#"$top"/} ;; esac; fi ;;
@@ -75,9 +76,38 @@ if [ "$mode" = permission ]; then
   body=$("$JQ" -nc --arg h "$host" --arg s "$sid" --arg p "$project" --arg t "$tool" --arg d "$detail" \
     --argjson a "$approvable" --argjson x "$destructive" \
     '{host:$h, session:$s, project:$p, tool:$t, detail:$d, approvable:($a == 1), destructive:($x == 1)}')
+  # Claude's own dialog shows at the same time. Once it is answered there (allowed and run, or denied),
+  # the tool's result lands in the transcript: then we hang up, the bar drops the request, and a late
+  # tap on the bar can't change anything. The hook gets no tool id, so find the pending tool_use by
+  # name + input (the newest one without a result yet).
+  transcript=$(j '.transcript_path // ""')
+  inp=$(printf '%s' "$input" | "$JQ" -c '.tool_input // {}' 2>/dev/null)
+  find_id() {
+    [ -f "$transcript" ] || return 0
+    tail -n 200 "$transcript" | "$JQ" -rs --arg n "$tool" --argjson i "${inp:-null}" '
+      ([.[] | select(.type == "user") | .message.content[]? | select(.type? == "tool_result") | .tool_use_id]) as $done
+      | [.[] | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use" and .name == $n and .input == $i)
+         | .id | select(. as $x | $done | index($x) | not)] | last // empty' 2>/dev/null
+  }
+  answered() { tail -n 60 "$transcript" 2>/dev/null | grep -F "\"tool_use_id\":\"$1\"" | grep -q '"tool_result"'; }
+  out=$(mktemp -t tbc) || exit 0
   # Unreachable (lid closed, away, app quit): fails within ~1 s and Claude's own dialog carries on.
-  answer=$(printf '%s' "$body" | curl -s --connect-timeout 1 -m 590 -H @"$dir/header" -H 'Content-Type: application/json' -H 'Expect:' \
-    --data-binary @- "$TBC_URL/permission" 2>/dev/null)
+  printf '%s' "$body" | curl -s --connect-timeout 1 -m 590 -H @"$dir/header" -H 'Content-Type: application/json' -H 'Expect:' \
+    --data-binary @- "$TBC_URL/permission" > "$out" 2>/dev/null &
+  cpid=$!
+  tuid=""
+  while kill -0 "$cpid" 2>/dev/null; do
+    sleep 1
+    [ -n "$tuid" ] || tuid=$(find_id)
+    if [ -n "$tuid" ] && answered "$tuid"; then
+      kill "$cpid" 2>/dev/null; rm -f "$out"; exit 0
+    fi
+  done
+  wait "$cpid" 2>/dev/null
+  answer=$(cat "$out"); rm -f "$out"
+  # The bar answered, but the dialog may have been answered in the same second: the dialog wins.
+  [ -n "$tuid" ] || tuid=$(find_id)
+  [ -n "$tuid" ] && answered "$tuid" && exit 0
   case "$answer" in
     allow)
       # Checked again here: the bar can never approve what this Mac considers risky.
