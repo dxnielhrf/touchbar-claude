@@ -197,7 +197,7 @@ final class Bridge {
                 let now = Date().timeIntervalSince1970
                 let prev = remote[key]
                 let busy = { (st: String?) in st == "working" || st == "waiting" }
-                var r = Remote(host: s("host"), session: s("session"), project: s("project"), state: s("state"),
+                var r = Remote(host: s("host"), session: s("session"), project: s("project").isEmpty ? (prev?.project ?? "") : s("project"), state: s("state"),
                                tool: s("tool"), ctx: (obj["ctx"] as? Int) ?? prev?.ctx, updated: now)
                 r.workStart = busy(prev?.state) ? (prev?.workStart ?? now) : now
                 r.parent = s("parent").isEmpty ? (prev?.parent ?? "") : s("parent")

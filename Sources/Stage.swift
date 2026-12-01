@@ -272,7 +272,8 @@ enum StageRenderer {
 
     static func bubbleText(_ a: Actor) -> String {
         let n = a.pending.count
-        if n == 1 { return "\(a.project)\(where_(a)) braucht eine Freigabe · tippen" }
+        let subs = a.subagents > 0 ? " · \(a.subagents) Subagent\(a.subagents == 1 ? "" : "en")" : ""
+        if n == 1 { return "\(a.project)\(where_(a)) braucht eine Freigabe\(subs) · tippen" }
         if n > 1 { return "\(a.project)\(where_(a)) hat \(n) Freigaben · tippen" }
         if a.asking { return "\(a.project)\(where_(a)) hat eine Rückfrage · tippen öffnet Claude" }
         if a.remote { return "\(a.project)\(where_(a)) braucht dich" }
