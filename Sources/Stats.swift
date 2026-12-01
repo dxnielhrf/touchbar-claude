@@ -58,7 +58,64 @@ struct ClaudeAccount: Equatable {
 struct AccountUsage {
     var fiveHour: Double?, fiveReset: Double?
     var week: Double?, weekReset: Double?
+    var others: [(name: String, used: Double, reset: Double?)] = []   // e.g. a model's own weekly limit
     var at: Date   // when a status line last saved it
+
+    /// From the "Claude Usage" menu bar app (github.com/hamed-elfayome/Claude-Usage-Tracker), if installed:
+    /// it writes the session and weekly limits of the active profile to a small JSON file for its widget.
+    static func fromUsageApp(now: Date = Date()) -> AccountUsage? {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Claude Usage/widget/snapshot.json")
+        guard let data = try? Data(contentsOf: url),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let profiles = o["profiles"] as? [[String: Any]],
+              let p = profiles.first(where: { ($0["isActive"] as? Bool) == true }) ?? profiles.first else { return nil }
+        let iso = ISO8601DateFormatter()
+        func date(_ k: String, _ d: [String: Any]) -> Date? { (d[k] as? String).flatMap { iso.date(from: $0) } }
+        let at = date("lastUpdated", p) ?? date("generatedAt", o) ?? now
+        guard now.timeIntervalSince(at) < 6 * 3600 else { return nil }   // that app isn't running any more
+        var u = AccountUsage(at: at)
+        if (p["hasSessionLimit"] as? Bool) != false, let s = (p["sessionPercentage"] as? NSNumber)?.doubleValue {
+            u.fiveHour = s
+            u.fiveReset = date("sessionResetTime", p).map { $0.timeIntervalSince1970 }.flatMap { $0 > now.timeIntervalSince1970 ? $0 : nil }
+        }
+        if let w = (p["weeklyPercentage"] as? NSNumber)?.doubleValue {
+            u.week = w
+            u.weekReset = date("weeklyResetTime", p).map { $0.timeIntervalSince1970 }
+        }
+        return u.fiveHour != nil || u.week != nil ? u : nil
+    }
+
+    /// From the usage pop-up next to the Claude app's chat input, e.g.
+    /// "Nutzung: 12 % des 5-Stunden-Limits, Wird um 19:10 zurückgesetzt". Works without a terminal session.
+    static func fromApp(_ text: String?, now: Date = Date()) -> AccountUsage? {
+        guard let text, !text.isEmpty else { return nil }
+        var u = AccountUsage(at: now)
+        // One pop-up can name several limits, separated by ";" or line breaks.
+        for part in text.components(separatedBy: CharacterSet(charactersIn: ";\n|")) {
+            let p = part.lowercased()
+            guard let r = p.range(of: #"(\d+(?:[.,]\d+)?)\s*%"#, options: .regularExpression),
+                  let used = Double(p[r].filter { $0.isNumber || $0 == "." || $0 == "," }.replacingOccurrences(of: ",", with: "."))
+            else { continue }
+            var reset: Double?
+            if let t = p.range(of: #"(\d{1,2}):(\d{2})"#, options: .regularExpression) {
+                let hm = p[t].split(separator: ":").compactMap { Int($0) }
+                var d = Calendar.current.date(bySettingHour: hm[0], minute: hm[1], second: 0, of: now) ?? now
+                if d < now { d = d.addingTimeInterval(86400) }
+                reset = d.timeIntervalSince1970
+            }
+            if p.contains("5-stunden") || p.contains("5-hour") || p.contains("5 hour") {
+                if u.fiveHour == nil { u.fiveHour = used; u.fiveReset = reset }
+            } else if p.contains("woche") || p.contains("week") || p.contains("7-tage") {
+                let model = ["fable", "opus", "sonnet"].first { p.contains($0) }
+                if let model { u.others.append((model.capitalized, used, reset)) }
+                else if u.week == nil { u.week = used; u.weekReset = reset }
+            } else if let model = ["fable", "opus", "sonnet"].first(where: { p.contains($0) }) {
+                u.others.append((model.capitalized, used, reset))
+            }
+        }
+        return u.fiveHour != nil || u.week != nil || !u.others.isEmpty ? u : nil
+    }
 
     static let statusDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/claudebar/status")
 
@@ -288,17 +345,18 @@ enum StatsRenderer {
 
         // Plan usage: account-wide, so shown even for Claude app sessions.
         if let u {
-            func limit(_ name: String, _ used: Double, _ reset: Double, joined: Bool) {
-                let label = "\(name) ↻\(DetailsRenderer.resetIn(reset))", value = "\(Int(used.rounded()))%"
+            func limit(_ name: String, _ used: Double, _ reset: Double?, joined: Bool) {
+                let label = reset.map { "\(name) ↻\(DetailsRenderer.resetIn($0))" } ?? name, value = "\(Int(used.rounded()))%"
                 let bar = max(40, ceil(w(label, ChipRow.labelFont) - w(value, ChipRow.valueFont)) - 6)
                 row.chip(label, value, gauge: used / 100, gaugeWidth: bar, joined: joined)
             }
-            if let used = u.fiveHour, let reset = u.fiveReset { limit("5 HOURS", used, reset, joined: false) }
-            if let used = u.week, let reset = u.weekReset { limit("WEEK", used, reset, joined: u.fiveHour != nil) }
+            if let used = u.fiveHour { limit("5 HOURS", used, u.fiveReset, joined: false) }
+            if let used = u.week { limit("WEEK", used, u.weekReset, joined: u.fiveHour != nil) }
+            for o in u.others { limit(o.name.uppercased(), o.used, o.reset, joined: true) }
             let age = Date().timeIntervalSince(u.at)
             if age > Limits.freshFor { row.chip("AS OF", ago(age), joined: true, dim: true) }
         } else {
-            row.chip("PLAN USAGE", "send a prompt in Terminal", dim: true)
+            row.chip("PLAN USAGE", "open the Claude app", dim: true)
         }
 
         // The session the bar is about: how full its context is.

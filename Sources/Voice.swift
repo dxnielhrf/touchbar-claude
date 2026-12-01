@@ -67,6 +67,7 @@ enum ComposerFocus {
     /// Claude's usage pop-up next to the input, e.g. "Nutzung: 12 % des 5-Stunden-Limits, Wird um 19:10 zurückgesetzt".
     static var lastUsage: String?
 
+
     /// Is Claude dictating right now? (its mic says "Diktat stoppen" / "Stop dictation" while it is)
     static func isDictating(_ mic: AXUIElement) -> Bool {
         let t = text(mic).lowercased()

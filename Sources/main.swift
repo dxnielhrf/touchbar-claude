@@ -221,7 +221,8 @@ final class StatusModel {
     func accountUsage() -> AccountUsage? {
         let now = CACurrentMediaTime()
         if let c = usageCache, now - c.at < 2 { return c.usage }
-        let u = AccountUsage.latest()
+        // Terminal status lines carry it; otherwise read the Claude app's own usage pop-up.
+        let u = AccountUsage.fromUsageApp() ?? AccountUsage.latest() ?? AccountUsage.fromApp(ComposerFocus.lastUsage)
         usageCache = (now, u)
         return u
     }
@@ -552,6 +553,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if self.model.anyoneNeedsYou { self.showBar(); if self.page == .commands { self.setPage(.status) } }
         }
         model.bridge.start()
+        // Plan usage from the Claude app's input bar (it shows it there), every minute while the app runs.
+        let usageTimer = Timer(timeInterval: 60, repeats: true) { _ in
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: CommandCatalog.desktopBundleId).first,
+               AXIsProcessTrusted() {
+                _ = ComposerFocus.micButton(pid: app.processIdentifier, quiet: true)
+                let u = AccountUsage.fromApp(ComposerFocus.lastUsage)
+                ComposerFocus.note("usage: \(ComposerFocus.lastUsage ?? "-") -> 5h \(u?.fiveHour ?? -1) week \(u?.week ?? -1) others \(u?.others.map { "\($0.name) \($0.used)" } ?? [])")
+            }
+        }
+        RunLoop.main.add(usageTimer, forMode: .common)
+        usageTimer.fire()
         model.tick()
         if onlyWithClaude && !ClaudePresence.isRunning() {
             sleep()   // started at login with no Claude around: stay out of sight until one starts
