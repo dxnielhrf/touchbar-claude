@@ -43,7 +43,7 @@ Wer dich gerade braucht, steht groß links. Alle anderen warten klein in einer R
 - **Er spielt, was Claude tut** (aus dem Original): liest bei „Read“, schreibt an einer Tafel bei „Edit“, tippt am Laptop bei Befehlen,
   dreht einen Globus im Web, hat eine Lupe beim Suchen, macht nach 10 Minuten Kaffeepause und trägt nachts eine Schlafmütze.
 - **Unter jedem Claude** ein dünner Kontext-Balken (orange ab 80 %). Nach 20 Minuten an einer Anfrage erscheint ein Uhr-Symbol.
-- **Fertig:** Die Fahne weht 45 Sekunden, danach steht der Claude still da. Nach 20 Minuten Ruhe verschwindet er von der Leiste.
+- **Fertig:** Die Fahne weht 45 Sekunden, danach steht der Claude still da. Nach 5 Minuten Ruhe verschwindet er von der Leiste.
 
 | | |
 |---|---|

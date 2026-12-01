@@ -30,7 +30,7 @@ struct Actor {
 
 extension StatusModel {
     /// A session nobody touched for this long leaves the bar (it comes back with its next prompt).
-    static let idleHide: Double = 20 * 60
+    static let idleHide: Double = 5 * 60
     static let localHost: String = ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
 
     /// Every live session, most urgent first: open requests (oldest first), waiting, working, the rest.
