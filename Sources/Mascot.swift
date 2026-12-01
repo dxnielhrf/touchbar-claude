@@ -531,7 +531,7 @@ enum Renderer {
         c.fill(CGRect(x: 119, y: -4, width: 5, height: 11))
         // The whole arm is drawn again on top, from inside the body to the hand, so it stays
         // joined to the body however far it swings (no gap at the shoulder).
-        c.setFillColor(C.clay)
+        c.setFillColor(tint)
         c.fill(CGRect(x: G.rArm.minX, y: G.rArm.minY, width: G.rArm.width + 11, height: G.rArm.height))
     }
 
@@ -543,7 +543,7 @@ enum Renderer {
         // Hand sticks out of the body's right side at arm height, gripping the pole.
         let handTop: CGFloat = G.rArm.minY
         let hx = G.rArm.minX + k.hand
-        c.setFillColor(C.clay)
+        c.setFillColor(tint)
         c.fill(CGRect(x: hx, y: handTop, width: G.rArm.width, height: G.rArm.height))
 
         // When the flag whips up-left, the top of the pole kicks one cell out to the right of

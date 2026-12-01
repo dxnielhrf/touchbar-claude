@@ -341,7 +341,7 @@ final class MascotView: NSView {
     /// Override with `defaults write com.touchbarclaude.app pageWidth -float <pt>`.
     static let fullWidth: CGFloat = {
         if let w = UserDefaults.standard.object(forKey: "pageWidth") as? Double, w >= 300 { return CGFloat(w) }
-        return smallTouchBar ? 455 : 540
+        return smallTouchBar ? 820 : 905   // the whole bar up to the page switcher, which sits at the far right
     }()
 
     /// 13-inch MacBook Pros with a Touch Bar (2016-2022).
