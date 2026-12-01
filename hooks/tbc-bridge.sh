@@ -26,7 +26,7 @@ esac
 classify() {
   destructive=0; approvable=0
   if [ "$tool" = Bash ] && printf '%s' "$detail" | grep -Eiq \
-    '(^|[;&|(`"'\''=[:space:]])(sudo|rm|rmdir|mv|dd|mkfs|shred|truncate|chmod|chown|kill|killall|pkill|launchctl|diskutil|security|defaults|crontab|osascript|eval|exec|ssh|scp|rsync|xargs|sh|bash|zsh)([[:space:]"'\'';|&)]|$)|git[[:space:]]+(push|reset|clean|rebase|filter-branch|branch[[:space:]]+-D|checkout[[:space:]]+--|restore)|--force|--hard|--delete|(^|[[:space:]])-[a-zA-Z]*f[a-zA-Z]*([[:space:]]|$)|drop[[:space:]]+(table|database|schema)|delete|destroy|terminate|deploy|publish|release|kubectl|terraform|aws[[:space:]]|gcloud|az[[:space:]]|gh[[:space:]]|npm[[:space:]]+publish|curl[^|]*\|[[:space:]]*(sh|bash|zsh)|>[[:space:]]*/'; then
+    '(^|[;&|(`"'\''=[:space:]/])(sudo|rm|rmdir|mv|dd|mkfs|shred|truncate|chmod|chown|kill|killall|pkill|launchctl|diskutil|security|defaults|crontab|osascript|eval|exec|ssh|scp|rsync|xargs|sh|bash|zsh)([[:space:]"'\'';|&)]|$)|git[[:space:]]+(push|reset|clean|rebase|filter-branch|branch[[:space:]]+-D|checkout[[:space:]]+--|restore)|--force|--hard|--delete|(^|[[:space:]])-[a-zA-Z]*f[a-zA-Z]*([[:space:]]|$)|drop[[:space:]]+(table|database|schema)|delete|destroy|terminate|deploy|publish|release|kubectl|terraform|aws[[:space:]]|gcloud|az[[:space:]]|gh[[:space:]]|npm[[:space:]]+publish|curl[^|]*\|[[:space:]]*(sh|bash|zsh)|>[[:space:]]*/'; then
     destructive=1
   fi
   complex=0

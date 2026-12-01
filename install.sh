@@ -58,7 +58,7 @@ chmod +x "$HOOK_DIR/claudebar-hook.sh"
 cp hooks/claudebar-statusline.sh "$HOOK_DIR/claudebar-statusline.sh"
 chmod +x "$HOOK_DIR/claudebar-statusline.sh"
 
-[ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.claudebar-backup"
+[ -f "$SETTINGS" ] && [ ! -f "$SETTINGS.claudebar-backup" ] && cp "$SETTINGS" "$SETTINGS.claudebar-backup"   # first run only
 python3 - "$SETTINGS" <<'PY'
 import json, os, sys
 p = sys.argv[1]

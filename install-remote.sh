@@ -33,11 +33,14 @@ grep -q '^Authorization: Bearer [0-9a-f]\{16,\}$' "$HEADER" 2>/dev/null || { ech
 
 mkdir -p "$HOOK_DIR" "$TBC"; chmod 700 "$TBC"
 cp hooks/tbc-bridge.sh "$HOOK_DIR/tbc-bridge.sh"; chmod +x "$HOOK_DIR/tbc-bridge.sh"
-( umask 077; cp "$HEADER" "$TBC/header"; printf 'TBC_URL=%s\n' "$URL" > "$TBC/config" )
+( umask 077
+  [ "$HEADER" -ef "$TBC/header" ] || cp "$HEADER" "$TBC/header"   # re-running with the installed copy
+  printf 'TBC_URL=%s\n' "$URL" > "$TBC/config" )
 chmod 600 "$TBC/header" "$TBC/config"
 
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
-cp "$SETTINGS" "$SETTINGS.tbc-backup"
+# Only the first run backs up: later runs would overwrite the original with an already-installed version.
+[ -f "$SETTINGS.tbc-backup" ] || cp "$SETTINGS" "$SETTINGS.tbc-backup"
 jq "$strip"'
   | def add(ev; m; arg; to):
       .hooks[ev] = ((.hooks[ev] // []) + [ {hooks: [{type: "command", command: ("\"$HOME/.claude/claudebar/tbc-bridge.sh\" " + arg), timeout: to}]}
