@@ -56,7 +56,13 @@ enum CommandCatalog {
         if let mine = syncedFolder(claude.appendingPathComponent("skills/synced")) {
             skillNames(in: mine).forEach { add("anthropic-skills:\($0)", .plugin) }
         }
-        return out
+        // Your most used commands first (from your sessions' transcripts plus taps on the bar), the rest as before.
+        let usage = CommandUsage.counts()
+        let ranked = out.enumerated().sorted {
+            let (a, b) = (usage[$0.element.name] ?? 0, usage[$1.element.name] ?? 0)
+            return a != b ? a > b : $0.offset < $1.offset
+        }
+        return ranked.map(\.element)
     }
 
     private static func markdownNames(in dir: URL) -> [String] {

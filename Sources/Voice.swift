@@ -64,6 +64,43 @@ enum ComposerFocus {
         return CGRect(origin: p, size: s)
     }
 
+    static func text(_ e: AXUIElement) -> String {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, "AXIdentifier"]
+            .compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }.joined(separator: " | ")
+    }
+
+    /// Claude's own microphone button next to the chat input. Pressing it (rather than ⌘D) starts
+    /// dictation the same way a click does, so it keeps going when you switch to another app.
+    static func micButton(pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard let win = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute) else { return nil }
+        var queue: [(AXUIElement, Int)] = [(win as! AXUIElement, 0)]
+        var buttons: [(AXUIElement, String, CGRect)] = []
+        var field: CGRect?
+        var seen = 0
+        while !queue.isEmpty, seen < 5000 {
+            let (e, depth) = queue.removeFirst(); seen += 1
+            let role = attr(e, kAXRoleAttribute) as? String ?? ""
+            if role == kAXButtonRole { buttons.append((e, text(e), frame(e))) }
+            if role == kAXTextAreaRole, frame(e).width > 150, field == nil || frame(e).maxY > field!.maxY { field = frame(e) }
+            if depth < 40, let kids = attr(e, kAXChildrenAttribute) as? [AXUIElement] { queue += kids.map { ($0, depth + 1) } }
+        }
+        let words = ["dictat", "diktat", "voice", "sprach", "mikro", "micro", "mic "]
+        let hits = buttons.filter { b in words.contains { b.1.lowercased().contains($0) } }
+        // Prefer the one next to the message box (several chats may be visible).
+        let pick = hits.min { a, b in
+            guard let f = field else { return false }
+            return abs(a.2.midY - f.midY) < abs(b.2.midY - f.midY)
+        }
+        if pick == nil, let f = field {   // tell us what is there, so the words above can be fixed
+            let near = buttons.filter { abs($0.2.midY - f.midY) < 80 }.map { "[\($0.1)]" }.joined(separator: " ")
+            note("no mic button found; buttons near input: \(near)")
+        }
+        if let p = pick { note("mic button: [\(p.1)]") }
+        return pick?.0
+    }
+
     /// true if the chat input now has focus.
     @discardableResult
     static func focus(pid: pid_t) -> Bool {

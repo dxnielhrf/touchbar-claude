@@ -684,7 +684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         nav = NSSegmentedControl(labels: ["", "", ""], trackingMode: .selectOne, target: self, action: #selector(navChanged(_:)))
         // Native-looking SF Symbols for "/" and stats; the status page gets a still Claude at its keyboard.
         let cfg = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        nav.setImage(Self.typingIcon(), forSegment: 0)
+        nav.setImage(Self.menuIcon(), forSegment: 0)
         for (i, name, alt) in [(1, "command", "Befehle"), (2, "chart.bar.xaxis", "Statistik")] {
             if let img = NSImage(systemSymbolName: name, accessibilityDescription: alt)?.withSymbolConfiguration(cfg) {
                 nav.setImage(img, forSegment: i)
@@ -739,12 +739,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == CommandCatalog.desktopBundleId
             if front {
                 DispatchQueue.main.asyncAfter(deadline: .now() + (wasRunning ? 0.15 : 1.5)) { [weak self] in
-                    // ⌘D only reaches the chat when its input has the cursor: put it there first (start only).
-                    if !(self?.dictating ?? false), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
-                        ComposerFocus.focus(pid: pid)
+                    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+                    if let mic = ComposerFocus.micButton(pid: pid) {
+                        // Same as clicking Claude's mic: keeps dictating when you switch apps.
+                        AXUIElementPerformAction(mic, kAXPressAction as CFString)
+                    } else {
+                        // Fallback: ⌘D, which only reaches the chat while its input has the cursor.
+                        if !(self?.dictating ?? false) { ComposerFocus.focus(pid: pid) }
+                        Thread.sleep(forTimeInterval: 0.15)
+                        Dictation.pressShortcut()
                     }
-                    Thread.sleep(forTimeInterval: 0.15)
-                    Dictation.pressShortcut()
                     self?.setDictating(!(self?.dictating ?? false))
                 }
             } else if n < 100 {   // up to ~10 s while the app starts
@@ -812,6 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             commandsPage.toast("No Claude session found. Start Claude first")
             return
         }
+        CommandUsage.tapped(cmd.name)
         let text = "/" + cmd.name, run = runCommands
         let name = app.localizedName ?? "Claude"
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
@@ -921,24 +926,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         showBar()
         setPage(.status)
         model.startPreview(m)
-    }
-
-    /// Claude sitting at a little keyboard, not animated (status page button).
-    private static func typingIcon() -> NSImage {
-        NSImage(size: NSSize(width: 30, height: 22), flipped: true) { r in
-            guard let c = NSGraphicsContext.current?.cgContext else { return false }
-            Renderer.draw(c, bounds: NSRect(x: 3, y: 0, width: 24, height: 16),
-                          scene: Scene(mood: .idle, t: 0, title: "", subtitle: ""), compact: true)
-            // keyboard: a light slab with two rows of keys, in front of his feet
-            c.setFillColor(NSColor(white: 0.82, alpha: 1).cgColor)
-            c.addPath(CGPath(roundedRect: CGRect(x: 2, y: 14, width: 26, height: 7), cornerWidth: 1.5, cornerHeight: 1.5, transform: nil))
-            c.fillPath()
-            c.setFillColor(NSColor(white: 0.45, alpha: 1).cgColor)
-            for row in 0..<2 {
-                for k in 0..<6 { c.fill(CGRect(x: 4 + CGFloat(k) * 4, y: 15.5 + CGFloat(row) * 2.6, width: 2.6, height: 1.6)) }
-            }
-            return true
-        }
     }
 
     private static func menuIcon() -> NSImage {
