@@ -374,6 +374,8 @@ enum Renderer {
     static let remoteTint = rgb(0x6FB7E8)
     /// Hat colour of the session being drawn (nil: no hat, like the original single mascot).
     static var hat: CGColor?
+    /// Extra room before the text (the big Claude's subagents stand there).
+    static var textOffset: CGFloat = 0
 
     /// Draws the scene into `bounds` of a flipped view.
     static func draw(_ c: CGContext, bounds: CGRect, scene: Scene, compact: Bool) {
@@ -384,7 +386,7 @@ enum Renderer {
         let x0: CGFloat = (compact ? bounds.minX + 2 + 10 * s0 : bounds.minX + 8 + 22 * s0) + keepCentre
 
         if !compact {
-            drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10, maxX: bounds.maxX - 6, bounds: bounds)
+            drawText(scene, x: bounds.minX + 8 + 22 * s0 + 206 * s0 + 10 + textOffset, maxX: bounds.maxX - 6, bounds: bounds)
         }
 
         c.saveGState()

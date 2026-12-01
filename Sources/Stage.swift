@@ -131,7 +131,7 @@ enum StageRenderer {
         guard a.subagents > 0 else { return }
         style(a)
         for i in 0..<min(a.subagents, 4) {
-            Renderer.draw(c, bounds: CGRect(x: x + CGFloat(i) * 12, y: y, width: 13, height: 11),
+            Renderer.draw(c, bounds: CGRect(x: x + CGFloat(i) * 14, y: y, width: 19, height: 11),   // room for the hammer
                           scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
         }
         unstyle()
@@ -148,13 +148,13 @@ enum StageRenderer {
         if a.subagents > 0 {
             style(a)
             for i in 0..<min(a.subagents, 3) {
-                let s = CGRect(x: r.maxX + 1 + CGFloat(i) * 10, y: r.maxY - 10, width: 11, height: 10)
+                let s = CGRect(x: r.maxX + 1 + CGFloat(i) * 13, y: r.maxY - 10, width: 17, height: 10)   // room for the hammer
                 Renderer.draw(c, bounds: s, scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
             }
             unstyle()
             if a.subagents > 3 {
                 NSAttributedString(string: "+\(a.subagents - 3)", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor(white: 1, alpha: 0.7)])
-                    .draw(at: NSPoint(x: r.maxX + 31, y: r.maxY - 10))
+                    .draw(at: NSPoint(x: r.maxX + 41, y: r.maxY - 10))
             }
         }
         if a.longRunning, let clock = NSImage(systemSymbolName: "clock", accessibilityDescription: "läuft lange") {
@@ -245,7 +245,7 @@ enum StageRenderer {
     }
 
     /// A Claude's slot: wider when it has subagents, so their tiny Claudes fit beside it.
-    static func slot(_ a: Actor) -> CGFloat { itemW + CGFloat(min(a.subagents, 3)) * 10 }
+    static func slot(_ a: Actor) -> CGFloat { itemW + CGFloat(min(a.subagents, 3)) * 13 + (a.subagents > 0 ? 4 : 0) }
 
     /// Which Claudes fit into `maxW` from `offset` on, and whether a "+N" key is needed.
     static func fitting(_ acts: [Actor], maxW: CGFloat, offset: Int) -> (shown: ArraySlice<Actor>, more: Int) {
