@@ -529,6 +529,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // Only one Touchbar Claude: a second copy (started by hand next to the login one) would own the
+        // bar but not the network port, and remote sessions would vanish. The newest one wins.
+        for other in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            where other.processIdentifier != getpid() { other.forceTerminate() }
         let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
         Renderer.workingTitleWidth = SpinnerVerbs.all
             .map { NSAttributedString(string: $0 + "...", attributes: [.font: titleFont]).size().width }
