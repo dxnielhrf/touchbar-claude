@@ -74,6 +74,16 @@ enum ComposerFocus {
         return t.contains("stopp") || t.contains("stop")
     }
 
+    /// What is in the text field that has the cursor in `pid`'s app (nil: not a text field).
+    static func typedText(pid: pid_t) -> String? {
+        let app = AXUIElementCreateApplication(pid)
+        guard let f = attr(app, kAXFocusedUIElementAttribute) else { return nil }
+        let e = f as! AXUIElement
+        let role = attr(e, kAXRoleAttribute) as? String ?? ""
+        guard role == kAXTextAreaRole || role == kAXTextFieldRole else { return nil }
+        return attr(e, kAXValueAttribute) as? String
+    }
+
     static func text(_ e: AXUIElement) -> String {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, "AXIdentifier"]
             .compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }.joined(separator: " | ")

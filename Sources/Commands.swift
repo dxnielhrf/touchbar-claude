@@ -15,7 +15,7 @@ enum CommandCatalog {
     /// terminal dialogs the Claude app doesn't have), so they're left out for desktop sessions.
     private static let builtins: [(name: String, terminalOnly: Bool)] = [
         ("compact", false), ("clear", false), ("context", false), ("usage", false), ("model", false),
-        ("rewind", false), ("resume", true), ("code-review", false),
+        ("rewind", false), ("resume", true), ("code-review", false), ("advisor", false),
         // (the project's and your own commands go here)
         ("simplify", false), ("security-review", false), ("init", false), ("memory", false),
         ("export", false), ("status", false), ("loop", false), ("schedule", false),
@@ -58,6 +58,7 @@ enum CommandCatalog {
         }
         // Your most used commands first (from your sessions' transcripts plus taps on the bar), the rest as before.
         let usage = CommandUsage.counts()
+        for name in usage.keys.sorted() where usage[name, default: 0] >= 2 { add(name, .builtin) }   // used, but not listed anywhere
         let ranked = out.enumerated().sorted {
             let (a, b) = (usage[$0.element.name] ?? 0, usage[$1.element.name] ?? 0)
             return a != b ? a > b : $0.offset < $1.offset
@@ -148,7 +149,8 @@ enum KeyTyper {
     static func requestAccess() { _ = CGRequestPostEventAccess() }
 
     /// Types `text` into the frontmost app, then presses Return if asked.
-    static func type(_ text: String, pressReturn: Bool, done: @escaping () -> Void) {
+    /// `erase`: backspaces first (to replace the "/ad" you already typed).
+    static func type(_ text: String, pressReturn: Bool, erase: Int = 0, done: @escaping () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let src = CGEventSource(stateID: .hidSystemState)
             func post(key: CGKeyCode, unit: UniChar?) {
@@ -159,6 +161,7 @@ enum KeyTyper {
                     e.post(tap: .cghidEventTap)
                 }
             }
+            for _ in 0..<erase { post(key: 51, unit: nil); usleep(6_000) }
             for unit in text.utf16 {
                 post(key: 0, unit: unit)
                 usleep(8_000)

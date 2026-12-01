@@ -675,8 +675,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
     }
 
+    // MARK: Live command suggestions
+
+    /// Everything for this session; `typedQuery` narrows what the "/" page shows.
+    private var allCommands: [SlashCommand] = []
+    private var typedQuery: String?
+    private var autoOpenedCommands = false
+    private var lastTypedCheck = 0.0
+
+    /// Typing "/ad" in Claude's input jumps the bar to the matching commands; tap one to complete it.
+    private func checkTyping() {
+        let now = CACurrentMediaTime()
+        guard now - lastTypedCheck > 0.3, !asleep, AXIsProcessTrusted() else { return }
+        lastTypedCheck = now
+        var q: String?
+        if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == CommandCatalog.desktopBundleId,
+           let t = ComposerFocus.typedText(pid: front.processIdentifier), t.hasPrefix("/"), !t.contains(" "), !t.contains("\n"), t.count < 60 {
+            q = String(t.dropFirst())
+        }
+        guard q != typedQuery else { return }
+        typedQuery = q
+        if q != nil {
+            if page != .commands { autoOpenedCommands = true; setPage(.commands) } else { applyFilter() }
+            showBar()
+        } else {
+            if autoOpenedCommands, page == .commands { setPage(.status) } else { applyFilter() }
+            autoOpenedCommands = false
+        }
+    }
+
+    private func applyFilter() {
+        guard let q = typedQuery?.lowercased(), !q.isEmpty else { return commandsPage.setCommands(allCommands) }
+        func short(_ c: SlashCommand) -> String { c.name.split(separator: ":").last.map(String.init)?.lowercased() ?? c.name }
+        let starts = allCommands.filter { $0.name.lowercased().hasPrefix(q) || short($0).hasPrefix(q) }
+        let contains = allCommands.filter { c in !starts.contains(c) && c.name.lowercased().contains(q) }
+        commandsPage.setCommands(starts + contains)
+    }
+
     private func frame() {
         model.tick()
+        checkTyping()
         let now = CACurrentMediaTime()
         if now - ringUpdated > 20 { ringUpdated = now; updateUsageRing() }
         checkScreenshot()
@@ -835,7 +873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     private func setDictating(_ on: Bool) {
         dictating = on
         micButton.image = Dictation.micImage(on: on)
-        micButton.bezelColor = on ? NSColor.systemRed : nil
+        micButton.bezelColor = on ? NSColor.systemBlue : nil   // like Claude's own mic while it records
         dictationGen += 1
         let gen = dictationGen
         // We can't see when Claude stops listening by itself: reset the key after 2 minutes.
@@ -876,7 +914,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             // No terminal in the VS Code / Cursor extension panel or the Claude app: leave out terminal-only commands.
             || (target.meta.count > 7 && ["claude-vscode", "claude-desktop"].contains(target.meta[7]))
         let project = target.meta.count > 6 ? target.meta[6].split(separator: " ").map(String.init) : []
-        commandsPage.setCommands(CommandCatalog.load(desktop: desktop, projectCommands: project))
+        allCommands = CommandCatalog.load(desktop: desktop, projectCommands: project)
+        applyFilter()
     }
 
     /// Types "/name" into the app running Claude (bringing it forward first), and Return if that's on.
@@ -892,6 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         }
         CommandUsage.tapped(cmd.name)
         let text = "/" + cmd.name, run = runCommands
+        let erase = typedQuery.map { $0.count + 1 } ?? 0   // replace the "/ad" already in the input
         let name = app.localizedName ?? "Claude"
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
             app.activate(options: [.activateIgnoringOtherApps, .activateAllWindows])
@@ -900,7 +940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         func attempt(_ n: Int) {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier {
                 DispatchQueue.main.asyncAfter(deadline: .now() + (n == 0 ? 0 : 0.15)) { [weak self] in
-                    KeyTyper.type(text, pressReturn: run) {
+                    KeyTyper.type(text, pressReturn: run, erase: erase) {
                         self?.commandsPage.toast(run ? "Ran \(text) in \(name)" : "Typed \(text) in \(name). Press Return to run it")
                     }
                 }
