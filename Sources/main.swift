@@ -72,7 +72,7 @@ final class StatusModel {
         lastPoll = now
         sessions = Self.readSessions()
         // A local session that went on (answered in the Claude app) releases its request on the bar.
-        for s in sessions where s.state != "waiting" { bridge.sessionMovedOn(s.id, at: s.updated) }
+        for s in sessions where s.state == "done" || s.state == "idle" { bridge.sessionMovedOn(s.id, at: s.updated) }
         for s in sessions where s.state == "done" || s.state == "idle" { bridge.clearSubagents(s.id) }
         var m = computeMood()
         if let p = preview {
@@ -568,17 +568,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             if self.model.anyoneNeedsYou { self.showBar(); if self.page == .commands { self.setPage(.status) } }
         }
         model.bridge.start()
-        // Plan usage from the Claude app's input bar (it shows it there), every minute while the app runs.
-        let usageTimer = Timer(timeInterval: 60, repeats: true) { _ in
-            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: CommandCatalog.desktopBundleId).first,
-               AXIsProcessTrusted() {
-                _ = ComposerFocus.micButton(pid: app.processIdentifier, quiet: true)
-                let u = AccountUsage.fromApp(ComposerFocus.lastUsage)
-                ComposerFocus.note("usage: \(ComposerFocus.lastUsage ?? "-") -> 5h \(u?.fiveHour ?? -1) week \(u?.week ?? -1) others \(u?.others.map { "\($0.name) \($0.used)" } ?? [])")
-            }
-        }
-        RunLoop.main.add(usageTimer, forMode: .common)
-        usageTimer.fire()
         model.tick()
         if onlyWithClaude && !ClaudePresence.isRunning() {
             sleep()   // started at login with no Claude around: stay out of sight until one starts

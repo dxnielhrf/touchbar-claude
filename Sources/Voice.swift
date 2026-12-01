@@ -117,16 +117,12 @@ enum ComposerFocus {
         guard let f = field else { if !quiet { note("no input field") }; return nil }
         let box = f.insetBy(dx: -60, dy: -110)
         let near = buttons.filter { box.intersects($0.2) && $0.2.width < 60 && $0.2.height < 60 }
-        if !quiet { note("input at \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)); near: " + near.map { "[\($0.1) @\(Int($0.2.minX)),\(Int($0.2.minY))]" }.joined(separator: " ")) }
         // Claude's mic is a checkbox: "Zum Aufnehmen gedrückt halten" / "Diktat stoppen" (German UI).
         let words = ["aufnehmen", "diktat", "dictat", "record", "voice", "mikrofon", "microphone"]
         let pick = near.first { b in
             let t = b.1.lowercased()
             return t.hasPrefix("axcheckbox") && words.contains { t.contains($0) }
-        } ?? near.first { b in
-            let t = b.1.lowercased()
-            return t.hasPrefix("axbutton") && words.contains { t.contains($0) } && t.count < 50
-        }
+        }   // no fallback to other buttons: reply buttons under a chat may carry the same words
         lastUsage = buttons.first { $0.1.contains("Limit") || $0.1.lowercased().contains("usage") }?.1
         if let p = pick, !quiet { note("mic: [\(p.1)]") }
         return pick?.0
