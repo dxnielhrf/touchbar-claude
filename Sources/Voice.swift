@@ -86,16 +86,16 @@ enum ComposerFocus {
             if role == kAXTextAreaRole, frame(e).width > 150, field == nil || frame(e).maxY > field!.maxY { field = frame(e) }
             if depth < 40, let kids = attr(e, kAXChildrenAttribute) as? [AXUIElement] { queue += kids.map { ($0, depth + 1) } }
         }
-        let words = ["dictat", "diktat", "voice", "sprach", "mikro", "micro", "mic "]
-        let hits = buttons.filter { b in words.contains { b.1.lowercased().contains($0) } }
-        // Prefer the one next to the message box (several chats may be visible).
-        let pick = hits.min { a, b in
-            guard let f = field else { return false }
-            return abs(a.2.midY - f.midY) < abs(b.2.midY - f.midY)
-        }
-        if pick == nil, let f = field {   // tell us what is there, so the words above can be fixed
-            let near = buttons.filter { abs($0.2.midY - f.midY) < 80 }.map { "[\($0.1)]" }.joined(separator: " ")
-            note("no mic button found; buttons near input: \(near)")
+        // Only the input's own toolbar counts: other buttons in the window (chat messages, reply buttons)
+        // can contain the same words, and pressing one of those would do something else entirely.
+        guard let f = field else { note("no input field"); return nil }
+        let box = f.insetBy(dx: -40, dy: -70)
+        let near = buttons.filter { box.intersects($0.2) && $0.2.width < 60 && $0.2.height < 60 }
+        note("buttons at input: " + near.map { "[\($0.1)]" }.joined(separator: " "))
+        let words = ["dictat", "diktat", "voice", "mikrofon", "microphone"]
+        let pick = near.first { b in
+            let t = b.1.lowercased()
+            return words.contains { t.contains($0) } && t.count < 40
         }
         if let p = pick { note("mic button: [\(p.1)]") }
         return pick?.0
