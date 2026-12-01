@@ -70,6 +70,7 @@ final class StatusModel {
     var ctxCache: [String: (at: Double, value: Int?)] = [:]
     var parentCache: [String: String] = [:]
     var titleCache: [String: (size: UInt64, title: String?)] = [:]
+    var bgCache: [String: (size: UInt64, count: Int)] = [:]
 
     func tick() {
         let now = CACurrentMediaTime()
@@ -569,12 +570,12 @@ final class MascotView: NSView {
         } else {
             // Whoever you picked (or the busiest one): its project, what it does, for how long, context.
             let scene = StageRenderer.statusScene(focus, model: model, t: t)
-            let textW = StageRenderer.statusWidth(scene) + 90 + CGFloat(min(focus.subagents, 4)) * 14
+            let textW = StageRenderer.statusWidth(scene) + 90 + CGFloat(min(focus.helpers, 4)) * 14
             let textEnd: CGFloat = others.isEmpty ? bounds.width
                 : min(bounds.width - StageRenderer.queueWidth(others, maxW: maxQ, offset: model.queueOffset) - 12, max(textW, 200))
             let r = NSRect(x: 0, y: 0, width: textEnd, height: bounds.height)
             StageRenderer.style(focus)
-            Renderer.textOffset = focus.subagents > 0 ? CGFloat(min(focus.subagents, 4)) * 14 + 4 : 0
+            Renderer.textOffset = focus.helpers > 0 ? CGFloat(min(focus.helpers, 4)) * 14 + 4 : 0
             Renderer.draw(c, bounds: r, scene: scene, compact: false)
             Renderer.textOffset = 0
             StageRenderer.unstyle()

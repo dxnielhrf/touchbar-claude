@@ -13,6 +13,7 @@ final class Bridge {
         var updated: Double
         var workStart: Double = 0     // when this turn started working (for "working for 3m")
         var parent = ""               // session that started this one (sub-chat), if any
+        var bg = 0                    // background tasks still running (the turn may be over)
     }
 
     final class Request {
@@ -201,6 +202,7 @@ final class Bridge {
                                tool: s("tool"), ctx: (obj["ctx"] as? Int) ?? prev?.ctx, updated: now)
                 r.workStart = busy(prev?.state) ? (prev?.workStart ?? now) : now
                 r.parent = s("parent").isEmpty ? (prev?.parent ?? "") : s("parent")
+                r.bg = (obj["bg"] as? Int) ?? prev?.bg ?? 0
                 remote[key] = r
             }
             // Only a finished turn releases a request: tool calls of subagents or parallel tools

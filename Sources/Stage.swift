@@ -17,6 +17,9 @@ struct Actor {
     var workStart: Double = 0
     var tool = ""
     var subagents = 0
+    var bg = 0               // background tasks still running (Bash in the background, background agents)
+    /// Everything that still runs for this session: subagents plus background tasks.
+    var helpers: Int { subagents + bg }
     var parent = ""          // the session that started this one (a sub-chat)
     var subChats = 0         // sessions this one started that are still around
     var offline = false
@@ -43,20 +46,23 @@ extension StatusModel {
         let demo = Self.demo
         var out: [Actor] = (demo ? [] : sessions).compactMap { s in
             if s.state == "working", now - s.updated > Self.staleWorking { return nil }
-            if !["working", "waiting", "asking"].contains(s.state), now - s.updated > Self.idleHide { return nil }   // finished and left alone
+            let bg = backgroundTasks(meta(s.id).first ?? "")
+            if bg == 0, !["working", "waiting", "asking"].contains(s.state), now - s.updated > Self.idleHide { return nil }   // finished and left alone
             let m = meta(s.id)
             let folder = m.count > 4 && !m[4].isEmpty ? m[4] : (m.count > 1 ? (m[1] as NSString).lastPathComponent : "Claude")
             let project = m.first.flatMap { titleOf(transcript: $0) } ?? folder
-            return Actor(key: s.id, host: Self.localHost, project: project, state: s.state, updated: s.updated, remote: false,
-                         workStart: s.state == "done" ? s.since : s.workStart, tool: s.tool)
+            var a = Actor(key: s.id, host: Self.localHost, project: project, state: s.state, updated: s.updated, remote: false,
+                          workStart: s.state == "done" ? s.since : s.workStart, tool: s.tool)
+            a.bg = bg
+            return a
         }
         for r in bridge.remote.values {
             if demo != r.session.hasPrefix("demo-") { continue }
             if r.state == "working", now - r.updated > Self.staleWorking { continue }
-            if !["working", "waiting", "asking"].contains(r.state), now - r.updated > Self.idleHide { continue }
+            if r.bg == 0, !["working", "waiting", "asking"].contains(r.state), now - r.updated > Self.idleHide { continue }
             out.append(Actor(key: r.session, host: r.host, project: r.project, state: r.state, updated: r.updated,
                              remote: r.host != Self.localHost && !(demo && r.host == "MacBook"), ctx: r.ctx,
-                             workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool, parent: r.parent))
+                             workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool, bg: r.bg, parent: r.parent))
         }
         for q in bridge.requests where demo == q.session.hasPrefix("demo-") {
             if let i = out.firstIndex(where: { $0.key == q.session }) {
@@ -100,6 +106,24 @@ extension StatusModel {
         let v = m.first.flatMap { $0.isEmpty ? nil : reader.details(transcript: $0)?.contextTokens }
         ctxCache[a.key] = (now, v)
         return v
+    }
+
+    /// Background tasks of a local session still running: started ids ("backgroundTaskId") minus finished
+    /// ones ("<task-id>…</task-id>"), same rule as `tbc-bridge.sh bg`. Cached by file size.
+    func backgroundTasks(_ path: String) -> Int {
+        guard !path.isEmpty, let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? UInt64 else { return 0 }
+        if let c = bgCache[path], c.size == size { return c.count }
+        var count = 0
+        if let data = FileManager.default.contents(atPath: path), let text = String(data: data, encoding: .utf8) {
+            func ids(_ pattern: String) -> Set<String> {
+                guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+                let ns = text as NSString
+                return Set(re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) })
+            }
+            count = ids(#""backgroundTaskId":"([A-Za-z0-9_-]+)""#).subtracting(ids(#"<task-id>([A-Za-z0-9_-]+)</task-id>"#)).count
+        }
+        bgCache[path] = (size, count)
+        return count
     }
 
     /// The chat's title as the Claude app shows it (last "custom-title" record), cached by file size.
@@ -162,9 +186,9 @@ enum StageRenderer {
 
     /// The big Claude's subagents: tiny busy Claudes at its feet.
     static func drawMinis(_ c: CGContext, _ a: Actor, x: CGFloat, y: CGFloat, t: Double) {
-        guard a.subagents > 0 else { return }
+        guard a.helpers > 0 else { return }
         style(a)
-        for i in 0..<min(a.subagents, 4) {
+        for i in 0..<min(a.helpers, 4) {
             Renderer.draw(c, bounds: CGRect(x: x + CGFloat(i) * 14, y: y, width: 19, height: 11),   // room for the hammer
                           scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
         }
@@ -179,15 +203,15 @@ enum StageRenderer {
             c.setFillColor(f > 0.8 ? NSColor.systemOrange.cgColor : CGColor(gray: 1, alpha: 0.75))
             c.fill(CGRect(x: bar.minX, y: bar.minY, width: bar.width * f, height: bar.height))
         }
-        if a.subagents > 0 {
+        if a.helpers > 0 {
             style(a)
-            for i in 0..<min(a.subagents, 3) {
+            for i in 0..<min(a.helpers, 3) {
                 let s = CGRect(x: r.maxX + 1 + CGFloat(i) * 13, y: r.maxY - 10, width: 17, height: 10)   // room for the hammer
                 Renderer.draw(c, bounds: s, scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
             }
             unstyle()
-            if a.subagents > 3 {
-                NSAttributedString(string: "+\(a.subagents - 3)", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor(white: 1, alpha: 0.7)])
+            if a.helpers > 3 {
+                NSAttributedString(string: "+\(a.helpers - 3)", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor(white: 1, alpha: 0.7)])
                     .draw(at: NSPoint(x: r.maxX + 41, y: r.maxY - 10))
             }
         }
@@ -262,6 +286,7 @@ enum StageRenderer {
         }
         let ctx = model.context(a)
         if a.subagents > 0 { parts.append(a.subagents == 1 ? "1 Subagent" : "\(a.subagents) Subagenten") }
+        if a.bg > 0 { parts.append(a.bg == 1 ? "1 Hintergrundaufgabe" : "\(a.bg) Hintergrundaufgaben") }
         if a.subChats > 0 { parts.append(a.subChats == 1 ? "1 Sub-Chat" : "\(a.subChats) Sub-Chats") }
         if !a.parent.isEmpty { parts.append("Sub-Chat") }
         if a.offline { parts.append("\(a.host) offline") }
@@ -276,6 +301,7 @@ enum StageRenderer {
 
     static func mood(_ a: Actor) -> Mood {
         if a.needsYou || a.asking { return .waiting }
+        if a.bg > 0, a.state != "working" { return .working }   // turn over, but something still runs in the background
         switch a.state {
         case "working": return .working
         // Celebrate for a short while, then just stand there (still on the bar, still tappable).
@@ -298,7 +324,7 @@ enum StageRenderer {
 
 
     /// A Claude's slot: wider when it has subagents, so their tiny Claudes fit beside it.
-    static func slot(_ a: Actor) -> CGFloat { itemW + CGFloat(min(a.subagents, 3)) * 13 + (a.subagents > 0 ? 4 : 0) }
+    static func slot(_ a: Actor) -> CGFloat { itemW + CGFloat(min(a.helpers, 3)) * 13 + (a.helpers > 0 ? 4 : 0) }
 
     /// Which Claudes fit into `maxW` from `offset` on, and whether a "+N" key is needed.
     static func fitting(_ acts: [Actor], maxW: CGFloat, offset: Int) -> (shown: ArraySlice<Actor>, more: Int) {

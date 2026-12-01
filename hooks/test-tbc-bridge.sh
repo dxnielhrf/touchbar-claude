@@ -48,6 +48,10 @@ printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant",
 printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"Warum? Weil es schneller ist.\n\nErledigt."}]}}' > "$T/rhet.jsonl"
 want q 1; want done 0; want wrap 1; want old 0; want mid 1; want rhet 0
 [ "$(echo '{"tool_name":"AskUserQuestion"}' | sh ./tbc-bridge.sh asks)" = 1 ] || { echo "FAIL asks AskUserQuestion"; fail=1; }
+# Background tasks still running: 3 started, 1 finished -> 2
+printf '%s\n' '{"toolUseResult":{"backgroundTaskId":"b1"}}' '{"toolUseResult":{"backgroundTaskId":"b2"}}' '{"toolUseResult":{"backgroundTaskId":"a3"}}' \
+  '{"type":"queue-operation","content":"<task-notification><task-id>b1</task-id><status>completed</status>"}' > "$T/bg.jsonl"
+[ "$(printf '{"transcript_path":"%s/bg.jsonl"}' "$T" | sh ./tbc-bridge.sh bg)" = 2 ] || { echo "FAIL bg"; fail=1; }
 rm -r "$T"
 [ "$fail" = 0 ] && echo "all ok"
 exit $fail

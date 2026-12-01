@@ -54,7 +54,18 @@ asks() {
     | if $tool or $q then 1 else 0 end' 2>/dev/null || echo 0
 }
 
+# Background tasks of a session still running (Bash run_in_background, background agents): started ids
+# ("backgroundTaskId") minus finished ones ("<task-id>…</task-id>" notifications). The turn may be over.
+bgcount() {
+  [ -f "$1" ] || { echo 0; return; }
+  grep -o '"backgroundTaskId":"[A-Za-z0-9_-]*"' "$1" | sed 's/.*:"//; s/"$//' | sort -u > "${TMPDIR:-/tmp}/tbc-bg-s.$$"
+  grep -o '<task-id>[A-Za-z0-9_-]*</task-id>' "$1" | sed 's/<[^>]*>//g' | sort -u > "${TMPDIR:-/tmp}/tbc-bg-d.$$"
+  comm -23 "${TMPDIR:-/tmp}/tbc-bg-s.$$" "${TMPDIR:-/tmp}/tbc-bg-d.$$" | wc -l | tr -d ' '
+  rm -f "${TMPDIR:-/tmp}/tbc-bg-s.$$" "${TMPDIR:-/tmp}/tbc-bg-d.$$"
+}
+
 mode="$1"
+if [ "$mode" = bg ]; then bgcount "$(j '.transcript_path // ""')"; exit 0; fi
 if [ "$mode" = classify ]; then classify; echo "$approvable $destructive"; exit 0; fi
 if [ "$mode" = asks ]; then asks; exit 0; fi
 
@@ -91,8 +102,9 @@ if [ "$mode" = event ]; then
   # A sub-chat (started by another session) names its parent in the transcript's first line.
   parent=""
   [ -f "$transcript" ] && parent=$(head -n 1 "$transcript" | "$JQ" -r 'select(.type == "derived-from") | .sessions[0].id // empty' 2>/dev/null)
+  bg=0; [ "$state" != end ] && bg=$(bgcount "$transcript")
   body=$("$JQ" -nc --arg h "$host" --arg s "$sid" --arg p "$project" --arg st "$state" --arg t "$tool" --argjson c "$ctx" --arg pa "$parent" \
-    '{host:$h, session:$s, project:$p, state:$st, tool:$t, ctx:$c, parent:$pa}')
+    --argjson bg "${bg:-0}" '{host:$h, session:$s, project:$p, state:$st, tool:$t, ctx:$c, parent:$pa, bg:$bg}')
   ( printf '%s' "$body" | curl -s --connect-timeout 1 -m 3 -H @"$dir/header" -H 'Content-Type: application/json' -H 'Expect:' \
       --data-binary @- "$TBC_URL/event" ) >/dev/null 2>&1 &
   exit 0
