@@ -726,6 +726,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
 
     /// Claude app forward (started if needed), then its voice shortcut. Tap again: the same shortcut stops it.
     @objc private func toggleDictation() {
+        ComposerFocus.note("mic tapped: post events \(KeyTyper.allowed), accessibility \(AXIsProcessTrusted())")
         guard KeyTyper.allowed else {
             KeyTyper.requestAccess()
             return
@@ -736,6 +737,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == CommandCatalog.desktopBundleId
             if front {
                 DispatchQueue.main.asyncAfter(deadline: .now() + (wasRunning ? 0.15 : 1.5)) { [weak self] in
+                    // ⌘D only reaches the chat when its input has the cursor: put it there first (start only).
+                    if !(self?.dictating ?? false), let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                        ComposerFocus.focus(pid: pid)
+                    }
+                    Thread.sleep(forTimeInterval: 0.15)
                     Dictation.pressShortcut()
                     self?.setDictating(!(self?.dictating ?? false))
                 }

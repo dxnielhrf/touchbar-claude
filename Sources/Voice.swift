@@ -40,3 +40,54 @@ enum Dictation {
         NSImage(systemSymbolName: on ? "mic.fill" : "mic", accessibilityDescription: on ? "Diktat beenden" : "Diktieren")
     }
 }
+
+/// ⌘D only works while Claude's chat input has the text cursor. Put it there through the
+/// Accessibility API: find the message box (the lowest text area in the front window) and focus it.
+enum ComposerFocus {
+    static let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/tbc/dictation.log")
+
+    static func note(_ s: String) {
+        let line = "\(Date()) \(s)\n"
+        if let h = try? FileHandle(forWritingTo: log) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? line.write(to: log, atomically: true, encoding: .utf8) }
+    }
+
+    private static func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
+        var v: AnyObject?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+
+    private static func frame(_ e: AXUIElement) -> CGRect {
+        var p = CGPoint.zero, s = CGSize.zero
+        if let v = attr(e, kAXPositionAttribute) { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+        if let v = attr(e, kAXSizeAttribute) { AXValueGetValue(v as! AXValue, .cgSize, &s) }
+        return CGRect(origin: p, size: s)
+    }
+
+    /// true if the chat input now has focus.
+    @discardableResult
+    static func focus(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        // Electron apps only build their accessibility tree when asked.
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        guard let win = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute) else {
+            note("no window (accessibility allowed: \(AXIsProcessTrusted()))"); return false
+        }
+        var best: (AXUIElement, CGRect)?
+        var queue: [(AXUIElement, Int)] = [(win as! AXUIElement, 0)]
+        var seen = 0
+        while !queue.isEmpty, seen < 4000 {
+            let (e, depth) = queue.removeFirst(); seen += 1
+            let role = attr(e, kAXRoleAttribute) as? String ?? ""
+            if role == kAXTextAreaRole || role == kAXTextFieldRole || role == "AXComboBox" {
+                let f = frame(e)
+                if f.width > 150, f.height > 10, best == nil || f.maxY > best!.1.maxY { best = (e, f) }
+            }
+            if depth < 40, let kids = attr(e, kAXChildrenAttribute) as? [AXUIElement] { queue += kids.map { ($0, depth + 1) } }
+        }
+        guard let (field, f) = best else { note("no text area found in \(seen) elements"); return false }
+        let r = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        note("focus text area at \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height)): \(r.rawValue)")
+        return r == .success
+    }
+}

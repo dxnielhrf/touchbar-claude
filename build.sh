@@ -24,6 +24,8 @@ PLIST
 # certificate), so macOS keeps the Accessibility permission (used to type slash commands) across
 # rebuilds. Ad-hoc signing changes identity every build, and the permission would need granting again.
 SIGN_ID="${TOUCHBAR_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development[^"]*\)".*/\1/p' | head -1)}"
+# No Apple certificate: a self-made local one ("Touchbar Claude Local" in the login keychain) works too.
+[ -n "$SIGN_ID" ] || SIGN_ID=$(security find-identity -p codesigning 2>/dev/null | grep -q '"Touchbar Claude Local"' && echo "Touchbar Claude Local")
 if [ -n "$SIGN_ID" ] && codesign --force --sign "$SIGN_ID" "$APP" >/dev/null 2>&1; then
   echo "Signed with $SIGN_ID"
 else
