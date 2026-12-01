@@ -4,6 +4,8 @@
 # Needs only jq and curl (no build, no python).
 #   ./install-remote.sh http://<macbook-tailscale-ip>:47820 <header-file>
 #       <header-file>: a copy of the MacBook's ~/.claude/tbc/header (holds the shared token)
+#   Optional, for Telegram etc. while the MacBook can't be reached:
+#     TBC_WEBHOOK=https://… TBC_WEBHOOK_HEADER=<copy of the MacBook's ~/.claude/tbc/webhook-header> ./install-remote.sh …
 #   ./install-remote.sh --uninstall
 # On the MacBook, allow this Mac once:  ./install.sh --peer <this Mac's Tailscale IP>
 set -e
@@ -33,10 +35,17 @@ grep -q '^Authorization: Bearer [0-9a-f]\{16,\}$' "$HEADER" 2>/dev/null || { ech
 
 mkdir -p "$HOOK_DIR" "$TBC"; chmod 700 "$TBC"
 cp hooks/tbc-bridge.sh "$HOOK_DIR/tbc-bridge.sh"; chmod +x "$HOOK_DIR/tbc-bridge.sh"
+OLD_HOOK=$(sed -n 's/^TBC_WEBHOOK=//p' "$TBC/config" 2>/dev/null || true)
+WH="${TBC_WEBHOOK:-$OLD_HOOK}"
+case "$WH" in ""|https://*) ;; *) echo "TBC_WEBHOOK must be https://"; exit 1 ;; esac
 ( umask 077
   [ "$HEADER" -ef "$TBC/header" ] || cp "$HEADER" "$TBC/header"   # re-running with the installed copy
-  printf 'TBC_URL=%s\n' "$URL" > "$TBC/config" )
-chmod 600 "$TBC/header" "$TBC/config"
+  { printf 'TBC_URL=%s\n' "$URL"; [ -n "$WH" ] && printf 'TBC_WEBHOOK=%s\n' "$WH"; } > "$TBC/config"
+  if [ -n "${TBC_WEBHOOK_HEADER:-}" ]; then
+    grep -q '^X-TBC-Secret: [0-9a-f]\{32,\}$' "$TBC_WEBHOOK_HEADER" || { echo "Not a webhook header file: $TBC_WEBHOOK_HEADER"; exit 1; }
+    [ "$TBC_WEBHOOK_HEADER" -ef "$TBC/webhook-header" ] || cp "$TBC_WEBHOOK_HEADER" "$TBC/webhook-header"
+  fi )
+chmod 600 "$TBC/header" "$TBC/config"; [ -f "$TBC/webhook-header" ] && chmod 600 "$TBC/webhook-header"
 
 [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
 # Only the first run backs up: later runs would overwrite the original with an already-installed version.

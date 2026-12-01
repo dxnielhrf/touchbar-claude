@@ -90,9 +90,14 @@ Trägst du in `~/.claude/tbc/config` einen Webhook ein, meldet die App dorthin, 
 mindestens 2 Minuten Arbeit **fertig** ist:
 
 ```
-TBC_WEBHOOK=https://n8n.example.org/webhook/claude-buddy
-TBC_WEBHOOK_SECRET=<zufälliger Wert, n8n prüft ihn im Header X-TBC-Secret>
+# ~/.claude/tbc/config
+TBC_WEBHOOK=https://n8n.example.org/webhook/<zufällige-id>
+# ~/.claude/tbc/webhook-header   (chmod 600, gleiche Datei auf beiden Macs)
+X-TBC-Secret: <openssl rand -hex 32>
 ```
+
+Ohne Geheimwert wird nichts gesendet. In n8n prüft der Webhook-Knoten den Header per „Header Auth“-Credential und lehnt alles andere mit 403 ab.
+Ist das MacBook nicht erreichbar, meldet der zweite Mac selbst (gleiche Datei, `TBC_WEBHOOK=… TBC_WEBHOOK_HEADER=… ./install-remote.sh …`).
 
 Gesendet wird nur `{"kind": "permission|question|done", "project": "<Chat-Titel>", "host": "<Mac>", "minutes": 5}`, nie der Befehlstext.
 Nur `https://`-Adressen werden angenommen. In n8n reicht ein Workflow aus Webhook-Knoten (Header-Prüfung) und Telegram-Knoten.

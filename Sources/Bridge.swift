@@ -117,7 +117,10 @@ final class Bridge {
         }
         peers = Set(value("TBC_PEERS").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         webhook = URL(string: value("TBC_WEBHOOK")).flatMap { $0.scheme == "https" ? $0 : nil }   // never in clear text
-        webhookSecret = value("TBC_WEBHOOK_SECRET")
+        // The secret lives in its own file (like the bridge token), so it never shows up in a config listing.
+        let wh = (try? String(contentsOf: Self.dir.appendingPathComponent("webhook-header"), encoding: .utf8)) ?? ""
+        webhookSecret = wh.hasPrefix("X-TBC-Secret:") ? wh.dropFirst("X-TBC-Secret:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                                                     : value("TBC_WEBHOOK_SECRET")
     }
 
     // MARK: Notifications (e.g. n8n -> Telegram)
@@ -128,7 +131,7 @@ final class Bridge {
     /// Tells a webhook (TBC_WEBHOOK in ~/.claude/tbc/config, https only) that a session needs you, has a question
     /// or is done. Only the kind, the chat title and the Mac go out, never command text (it could hold secrets).
     func notify(kind: String, project: String, host: String, minutes: Int? = nil) {
-        guard let url = webhook else { return }
+        guard let url = webhook, !webhookSecret.isEmpty else { return }   // no secret, no message
         var body: [String: Any] = ["kind": kind, "project": project, "host": host]
         if let minutes { body["minutes"] = minutes }
         var req = URLRequest(url: url, timeoutInterval: 10)

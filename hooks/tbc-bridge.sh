@@ -64,6 +64,27 @@ bgcount() {
   rm -f "${TMPDIR:-/tmp}/tbc-bg-s.$$" "${TMPDIR:-/tmp}/tbc-bg-d.$$"
 }
 
+# Fallback notification (n8n -> Telegram), only from a Mac whose Touch Bar app can't be reached.
+# Needs TBC_WEBHOOK (https) in config and ~/.claude/tbc/webhook-header ("X-TBC-Secret: ..."). Never sends command text.
+webhook() {
+  url=$(sed -n 's/^TBC_WEBHOOK=//p' "$dir/config" 2>/dev/null | head -1)
+  case "$url" in https://*) ;; *) return 0 ;; esac
+  [ -f "$dir/webhook-header" ] || return 0
+  kind=$1; mins=null
+  case "$kind" in waiting) kind=permission ;; asking) kind=question ;; esac
+  if [ "$kind" = done ]; then
+    # Minutes since your last prompt; short turns aren't worth a message.
+    start=$(tail -n 400 "$transcript" 2>/dev/null | "$JQ" -rs '[.[] | select(.type == "user" and ((.message.content | type) == "string")) | .timestamp] | last // empty' 2>/dev/null)
+    [ -n "$start" ] || return 0
+    s=$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${start%%.*}" +%s 2>/dev/null) || return 0
+    mins=$(( ($(date +%s) - s) / 60 ))
+    [ "$mins" -ge 2 ] || return 0
+  fi
+  "$JQ" -nc --arg k "$kind" --arg p "$project" --arg h "$host" --argjson m "$mins" \
+    '{kind:$k, project:$p, host:$h} + (if $m == null then {} else {minutes:$m} end)' |
+    curl -s -o /dev/null -m 8 -H @"$dir/webhook-header" -H 'Content-Type: application/json' --data-binary @- "$url"
+}
+
 mode="$1"
 if [ "$mode" = bg ]; then bgcount "$(j '.transcript_path // ""')"; exit 0; fi
 if [ "$mode" = classify ]; then classify; echo "$approvable $destructive"; exit 0; fi
@@ -105,8 +126,13 @@ if [ "$mode" = event ]; then
   bg=0; [ "$state" != end ] && bg=$(bgcount "$transcript")
   body=$("$JQ" -nc --arg h "$host" --arg s "$sid" --arg p "$project" --arg st "$state" --arg t "$tool" --argjson c "$ctx" --arg pa "$parent" \
     --argjson bg "${bg:-0}" '{host:$h, session:$s, project:$p, state:$st, tool:$t, ctx:$c, parent:$pa, bg:$bg}')
-  ( printf '%s' "$body" | curl -s --connect-timeout 1 -m 3 -H @"$dir/header" -H 'Content-Type: application/json' -H 'Expect:' \
-      --data-binary @- "$TBC_URL/event" ) >/dev/null 2>&1 &
+  (
+    if ! printf '%s' "$body" | curl -sf -o /dev/null --connect-timeout 1 -m 3 -H @"$dir/header" -H 'Content-Type: application/json' -H 'Expect:' \
+        --data-binary @- "$TBC_URL/event"; then
+      # The Touch Bar Mac can't be reached (asleep, away): tell the phone directly, if a webhook is set up.
+      case "$state" in waiting|asking|done) webhook "$state" ;; esac
+    fi
+  ) >/dev/null 2>&1 &
   exit 0
 fi
 
