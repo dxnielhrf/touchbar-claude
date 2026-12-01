@@ -34,9 +34,14 @@ extension StatusModel {
     static let localHost: String = ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
 
     /// Every live session, most urgent first: open requests (oldest first), waiting, working, the rest.
+    /// Screenshot mode (`defaults write com.touchbarclaude.app demo -bool YES`): only sessions whose id starts
+    /// with "demo-" (sent with curl, see docs/demo.sh); host "MacBook" counts as this Mac.
+    static var demo: Bool { UserDefaults.standard.bool(forKey: "demo") }
+
     var actors: [Actor] {
         let now = Date().timeIntervalSince1970
-        var out: [Actor] = sessions.compactMap { s in
+        let demo = Self.demo
+        var out: [Actor] = (demo ? [] : sessions).compactMap { s in
             if s.state == "working", now - s.updated > Self.staleWorking { return nil }
             if !["working", "waiting", "asking"].contains(s.state), now - s.updated > Self.idleHide { return nil }   // finished and left alone
             let m = meta(s.id)
@@ -46,13 +51,14 @@ extension StatusModel {
                          workStart: s.state == "done" ? s.since : s.workStart, tool: s.tool)
         }
         for r in bridge.remote.values {
+            if demo != r.session.hasPrefix("demo-") { continue }
             if r.state == "working", now - r.updated > Self.staleWorking { continue }
             if !["working", "waiting", "asking"].contains(r.state), now - r.updated > Self.idleHide { continue }
             out.append(Actor(key: r.session, host: r.host, project: r.project, state: r.state, updated: r.updated,
-                             remote: r.host != Self.localHost, ctx: r.ctx,
+                             remote: r.host != Self.localHost && !(demo && r.host == "MacBook"), ctx: r.ctx,
                              workStart: r.state == "done" ? r.updated : r.workStart, tool: r.tool, parent: r.parent))
         }
-        for q in bridge.requests {
+        for q in bridge.requests where demo == q.session.hasPrefix("demo-") {
             if let i = out.firstIndex(where: { $0.key == q.session }) {
                 out[i].pending.append(q)
             } else {   // a request from a session we have no status for yet
@@ -69,7 +75,8 @@ extension StatusModel {
             if !keys.contains(out[i].parent) { out[i].parent = "" }   // its parent isn't on the bar
             out[i].subChats = out.filter { $0.parent == out[i].key }.count
             out[i].subagents = bridge.subagents[out[i].key] ?? 0
-            out[i].offline = out[i].remote && bridge.offlineHosts.contains(Bridge.hostKey(out[i].host))
+            out[i].offline = out[i].remote && (bridge.offlineHosts.contains(Bridge.hostKey(out[i].host))
+                                               || (demo && out[i].host.hasPrefix("offline")))
         }
         func rank(_ a: Actor) -> Int {
             if !a.pending.isEmpty { return 0 }

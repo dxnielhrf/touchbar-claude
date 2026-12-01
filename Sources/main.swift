@@ -737,7 +737,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         model.tick()
         checkTyping()
         let now = CACurrentMediaTime()
-        if now - lastSoundCheck > 0.5 { lastSoundCheck = now; checkSounds() }
+        if now - lastSoundCheck > 0.5 { lastSoundCheck = now; checkSounds(); if StatusModel.demo { demoControls() } }
         if now - ringUpdated > 20 { ringUpdated = now; updateUsageRing() }
         checkScreenshot()
         if !approvalView.isHidden {
@@ -836,6 +836,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         } else if a.remote || !model.activate(session: a.key) {
             openClaude()                   // Remote Control sessions are answered in this Mac's Claude app
         }
+    }
+
+    /// Screenshot mode only: `defaults write com.touchbarclaude.app demoPage -int 0|1|2` switches the page,
+    /// `demoOpen -bool YES` opens the first open request as if it had been tapped (see docs/demo.sh).
+    private func demoControls() {
+        let d = UserDefaults.standard
+        if let p = d.object(forKey: "demoPage") as? Int, let page = Page(rawValue: p), page != self.page { setPage(page) }
+        if d.bool(forKey: "demoOpen"), approvalView.isHidden,
+           let a = model.actors.first(where: { !$0.pending.isEmpty }) {
+            approvalView.actor = a
+            approvalView.request = a.pending.first
+            approvalView.isHidden = false
+            fullView.isHidden = true
+        } else if !d.bool(forKey: "demoOpen"), !approvalView.isHidden { closeApproval() }
+        if d.bool(forKey: "demoMic") != dictating { setDictating(d.bool(forKey: "demoMic")) }
     }
 
     private func closeApproval() {

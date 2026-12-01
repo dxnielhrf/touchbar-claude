@@ -338,7 +338,7 @@ enum StatsRenderer {
 
         // Who is logged in: follows you when you log out and in with another account.
         if let a {
-            row.chip(a.plan.isEmpty ? "ACCOUNT" : "ACCOUNT · \(a.plan.uppercased())", a.name)
+            row.chip(a.plan.isEmpty ? "ACCOUNT" : "ACCOUNT · \(a.plan.uppercased())", StatusModel.demo ? "Demo" : a.name)   // screenshots never show the real name
         } else {
             row.chip("ACCOUNT", "logged out", dim: true)
         }
