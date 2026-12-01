@@ -131,7 +131,7 @@ enum StageRenderer {
         guard a.subagents > 0 else { return }
         style(a)
         for i in 0..<min(a.subagents, 4) {
-            Renderer.draw(c, bounds: CGRect(x: x + CGFloat(i) * 9, y: y, width: 10, height: 10),
+            Renderer.draw(c, bounds: CGRect(x: x + CGFloat(i) * 12, y: y, width: 13, height: 11),
                           scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
         }
         unstyle()
@@ -148,13 +148,13 @@ enum StageRenderer {
         if a.subagents > 0 {
             style(a)
             for i in 0..<min(a.subagents, 3) {
-                let s = CGRect(x: r.maxX - 4 + CGFloat(i) * 7, y: r.maxY - 8, width: 8, height: 8)
+                let s = CGRect(x: r.maxX + 1 + CGFloat(i) * 10, y: r.maxY - 10, width: 11, height: 10)
                 Renderer.draw(c, bounds: s, scene: Scene(mood: .working, t: t + Double(i) * 0.3, title: "", subtitle: ""), compact: true)
             }
             unstyle()
             if a.subagents > 3 {
                 NSAttributedString(string: "+\(a.subagents - 3)", attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor(white: 1, alpha: 0.7)])
-                    .draw(at: NSPoint(x: r.maxX + 18, y: r.maxY - 10))
+                    .draw(at: NSPoint(x: r.maxX + 31, y: r.maxY - 10))
             }
         }
         if a.longRunning, let clock = NSImage(systemSymbolName: "clock", accessibilityDescription: "läuft lange") {
@@ -244,21 +244,34 @@ enum StageRenderer {
         return "\(a.project) braucht dich · tippen öffnet Claude"
     }
 
-    /// Width the queue needs for `n` Claudes when it may use up to `maxW`.
-    static func queueWidth(_ n: Int, maxW: CGFloat) -> CGFloat {
-        guard n > 0 else { return 0 }
-        let fit = max(1, Int(maxW / itemW))
-        return n > fit ? CGFloat(fit - 1) * itemW + 30 : CGFloat(n) * itemW
+    /// A Claude's slot: wider when it has subagents, so their tiny Claudes fit beside it.
+    static func slot(_ a: Actor) -> CGFloat { itemW + CGFloat(min(a.subagents, 3)) * 10 }
+
+    /// Which Claudes fit into `maxW` from `offset` on, and whether a "+N" key is needed.
+    static func fitting(_ acts: [Actor], maxW: CGFloat, offset: Int) -> (shown: ArraySlice<Actor>, more: Int) {
+        guard !acts.isEmpty else { return ([], 0) }
+        let start = offset % acts.count
+        let rotated = Array(acts[start...] + acts[..<start])
+        var w: CGFloat = 0, n = 0
+        for a in rotated {
+            let need = slot(a) + (n + 1 < rotated.count ? 30 : 0)   // keep room for "+N"
+            if w + need > maxW, n > 0 { break }
+            w += slot(a); n += 1
+        }
+        return (rotated.prefix(n), rotated.count - n)
+    }
+
+    static func queueWidth(_ acts: [Actor], maxW: CGFloat, offset: Int) -> CGFloat {
+        let f = fitting(acts, maxW: maxW, offset: offset)
+        return f.shown.reduce(0) { $0 + slot($1) } + (f.more > 0 ? 30 : 0)
     }
 
     /// The queue, left to right from `x0` (right after the bubble or status text). Records where
     /// each Claude is, for taps.
     static func drawQueue(_ c: CGContext, x0: CGFloat, maxW: CGFloat, height: CGFloat, others: [Actor], t: Double,
-                          ctx: (Actor) -> Int?, hits: inout [(CGRect, String)]) {
+                          offset: Int = 0, ctx: (Actor) -> Int?, hits: inout [(CGRect, String)]) {
         guard !others.isEmpty else { return }
-        let fit = max(1, Int(maxW / itemW))
-        let shown = others.prefix(others.count > fit ? fit - 1 : fit)
-        let more = others.count - shown.count
+        let (shown, more) = fitting(others, maxW: maxW, offset: offset)
         var x = x0
         for a in shown {
             // Wider than the body: the "?" and the arms reach out to the right and must not be clipped.
@@ -276,12 +289,16 @@ enum StageRenderer {
             drawExtras(c, a, body: r, ctx: ctx(a), t: t)
             if !a.pending.isEmpty { drawBadge("\(a.pending.count)", at: CGPoint(x: r.maxX - 2, y: 6)) }
             else if a.needsYou { drawBadge("!", at: CGPoint(x: r.maxX - 2, y: 6)) }
-            hits.append((CGRect(x: x, y: 0, width: itemW, height: height), a.key))
-            x += itemW
+            hits.append((CGRect(x: x, y: 0, width: slot(a), height: height), a.key))
+            x += slot(a)
         }
-        if more > 0 {
-            let s = NSAttributedString(string: "+\(more)", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(white: 1, alpha: 0.6)])
-            s.draw(at: NSPoint(x: x + 3, y: (height - s.size().height) / 2))
+        if more > 0 {   // tap: show the next ones
+            let s = NSAttributedString(string: "+\(more)", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.75)])
+            let box = NSRect(x: x + 2, y: 6, width: 26, height: 18)
+            NSColor(white: 1, alpha: 0.12).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
+            s.draw(at: NSPoint(x: box.midX - s.size().width / 2, y: box.midY - s.size().height / 2))
+            hits.append((box.insetBy(dx: -2, dy: -6), "+more"))
         }
     }
 

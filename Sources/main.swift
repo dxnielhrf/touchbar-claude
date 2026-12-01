@@ -61,6 +61,8 @@ final class StatusModel {
     var selectedKey: String?
     /// When you tapped it: for a while your pick stays on stage even if another session asks for something.
     var selectedAt = 0.0
+    /// "+N" in the queue pages through the Claudes that don't fit.
+    var queueOffset = 0
     var ctxCache: [String: (at: Double, value: Int?)] = [:]
     var parentCache: [String: String] = [:]
 
@@ -414,24 +416,24 @@ final class MascotView: NSView {
         }
         let others = StageRenderer.queueOrder(acts.filter { $0.key != focus.key })
         if focus.needsYou {
-            let qw = StageRenderer.queueWidth(others.count, maxW: maxQ)
+            let qw = StageRenderer.queueWidth(others, maxW: maxQ, offset: model.queueOffset)
             let r = NSRect(x: 0, y: 0, width: bounds.width - qw - (qw > 0 ? 12 : 0), height: bounds.height)
             let end = StageRenderer.drawFocus(c, bounds: r, focus: focus, text: StageRenderer.bubbleText(focus), t: t)
             h.append((NSRect(x: 0, y: 0, width: end, height: bounds.height), focus.key))
-            StageRenderer.drawQueue(c, x0: end + 12, maxW: maxQ, height: bounds.height, others: others, t: t, ctx: { [model] in model.context($0) }, hits: &h)
+            StageRenderer.drawQueue(c, x0: end + 12, maxW: maxQ, height: bounds.height, others: others, t: t, offset: model.queueOffset, ctx: { [model] in model.context($0) }, hits: &h)
         } else {
             // Whoever you picked (or the busiest one): its project, what it does, for how long, context.
             let scene = StageRenderer.statusScene(focus, model: model, t: t)
             let textW = StageRenderer.statusWidth(scene) + 90
             let textEnd: CGFloat = others.isEmpty ? bounds.width
-                : min(bounds.width - StageRenderer.queueWidth(others.count, maxW: maxQ) - 12, max(textW, 200))
+                : min(bounds.width - StageRenderer.queueWidth(others, maxW: maxQ, offset: model.queueOffset) - 12, max(textW, 200))
             let r = NSRect(x: 0, y: 0, width: textEnd, height: bounds.height)
             StageRenderer.style(focus)
             Renderer.draw(c, bounds: r, scene: scene, compact: false)
             StageRenderer.unstyle()
-            StageRenderer.drawMinis(c, focus, x: 48, y: 19, t: t)
+            StageRenderer.drawMinis(c, focus, x: 46, y: 18, t: t)
             h.append((r, focus.key))
-            StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, ctx: { [model] in model.context($0) }, hits: &h)
+            StageRenderer.drawQueue(c, x0: textEnd + 12, maxW: maxQ, height: bounds.height, others: others, t: t, offset: model.queueOffset, ctx: { [model] in model.context($0) }, hits: &h)
         }
         hits = h
     }
@@ -702,8 +704,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
         lastTypedCheck = now
         var q: String?
         if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == CommandCatalog.desktopBundleId,
-           let t = ComposerFocus.typedText(pid: front.processIdentifier), t.hasPrefix("/"), !t.contains(" "), !t.contains("\n"), t.count < 60 {
-            q = String(t.dropFirst())
+           let t = ComposerFocus.typedText(pid: front.processIdentifier) {
+            // The word you are typing at the end of the message (skills work mid-message too): "/ad" -> "ad".
+            let last = t.split(omittingEmptySubsequences: false, whereSeparator: { $0 == " " || $0 == "\n" }).last.map(String.init) ?? ""
+            if last.hasPrefix("/"), last.count < 60, !last.dropFirst().contains("/") { q = String(last.dropFirst()) }
         }
         guard q != typedQuery else { return }
         typedQuery = q
@@ -804,6 +808,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTouchBarDelegate, NS
     // MARK: Stage taps and approvals
 
     private func stageTapped(_ key: String?) {
+        if key == "+more" { model.queueOffset += 1; return }
         guard let key, !key.isEmpty, let a = model.actors.first(where: { $0.key == key }) else {
             model.activateFocusApp()
             return
